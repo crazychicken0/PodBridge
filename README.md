@@ -80,8 +80,10 @@ always syncs, run `install-startup.ps1` once.
   or search, tap an app for its description, then **Install**) or from a local ZIP / RAR / 7z / tar file
   (**Install from file…**). Packages are kept in `Music\PodBridge\Apps` and copied to the iPod at the next sync:
   `.nanoapp` folders go to `/Apps`, extra data folders to `/Data`. Updates replace the app but never overwrite files
-  already in `/Data` or `/Library` (saves, game files). *Remove from iPod* takes an app off at the next sync and
-  keeps it in PodBridge; *Delete* removes it from PodBridge and every iPod it's on. Packages are unpacked safely
+  already in `/Data` or `/Library` (saves, game files). *Your apps* lists PodBridge's apps plus every app already on
+  the connected iPod. *Uninstall* removes an app from the iPod but keeps it in PodBridge (at the next sync;
+  *Reinstall* puts it back); for apps that only exist on the iPod it deletes the app folder right away, after a
+  confirmation. *Delete* removes an app from PodBridge and every iPod it's on. Packages are unpacked safely
   (nothing can land outside Apps/Data/Library/iOS), but apps on napps.store are community-made and run on your
   iPod, so install what you trust. PodBridge doesn't flash firmware: NanoApps itself (a custom firmware, installed
   with iTunes or Apple Devices, plus four folders on the iPod) must already be set up; the tab links the

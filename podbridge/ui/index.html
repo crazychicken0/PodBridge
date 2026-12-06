@@ -568,7 +568,8 @@ function appStatus(a) {
 
 function renderApps() {
   const ips = appData.ipods;
-  $("#libCount").textContent = `${appData.apps.length} app${appData.apps.length === 1 ? "" : "s"}`;
+  const nApps = appData.apps.length + (appData.ipod_apps || []).length;
+  $("#libCount").textContent = `${nApps} app${nApps === 1 ? "" : "s"}`;
   $("#appNote").innerHTML = !ips.length
     ? `Apps run on an iPod nano 7G with <a href="${appData.guide}" target="_blank" rel="noopener">NanoApps</a> installed. Plug it in to install the apps below.`
     : ips.map(i => i.nanoapps
@@ -585,8 +586,19 @@ function renderApps() {
         <div class="small tags">${appStatus(a)} <span class="muted" title="Where its files go on the iPod">${a.plan.map(p => "/" + esc(p[1])).join(", ")}</span></div>
       </div>
       <div class="appbtns">
-        ${a.removed ? `<button data-appback="${esc(a.path)}">Put back on iPod</button>` : `<button data-apprm="${esc(a.path)}">Remove from iPod</button>`}
+        ${a.removed ? `<button data-appback="${esc(a.path)}" title="Install it on the iPod again">Reinstall</button>`
+          : `<button data-apprm="${esc(a.path)}" title="Remove from the iPod, keep it in PodBridge">Uninstall</button>`}
         <button class="danger" data-appdel="${esc(a.id)}" data-name="${esc(a.name)}" title="Delete from PodBridge and from every iPod">Delete</button>
+      </div>
+    </div>`).join("") + (appData.ipod_apps || []).map(a => `
+    <div class="approw">
+      <div class="appicon"><span class="noicon">▢</span></div>
+      <div class="appmain">
+        <div><b>${esc(a.name)}</b> <span class="small muted">· already on ${esc(a.device)}</span></div>
+        <div class="small muted">/Apps/${esc(a.bundle)}</div>
+      </div>
+      <div class="appbtns">
+        <button class="danger" data-ipodapp="${esc(a.serial)}" data-bundle="${esc(a.bundle)}" data-name="${esc(a.name)}">Uninstall</button>
       </div>
     </div>`).join("") || `<div class="empty small">No apps yet. Install one from napps.store below, or from a ZIP / RAR file.</div>`;
 }
@@ -1178,9 +1190,21 @@ document.addEventListener("click", async e => {
   if (sa) { showStoreApp(store[+sa.dataset.storeapp]); return; }
   const sc = e.target.closest("[data-storecat]");
   if (sc) { storeCat = sc.dataset.storecat; loadStore(); return; }
+  const ia = e.target.closest("[data-ipodapp]");
+  if (ia) {
+    if (confirm(`Uninstall “${ia.dataset.name}” from the iPod now?\n\nThis app didn't come from PodBridge, so it isn't kept anywhere else. ` +
+        "To get it back you'd reinstall it (built-in NanoApps apps come back by reinstalling NanoApps).")) {
+      try {
+        await api("/api/ipod-apps/uninstall", { method: "POST", body: JSON.stringify({ serial: ia.dataset.ipodapp, bundle: ia.dataset.bundle }) });
+        $("#appMsg").textContent = `Uninstalled ${ia.dataset.name}.`;
+      } catch (err) { $("#appMsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+      loadApps(false);
+    }
+    return;
+  }
   const ar = e.target.closest("[data-apprm]");
   if (ar) {
-    if (confirm("Remove this app from the iPod at the next sync? It stays in PodBridge so you can put it back.")) {
+    if (confirm("Uninstall this app from the iPod at the next sync? It stays in PodBridge, so you can reinstall it.")) {
       await api("/api/ipod/remove", { method: "POST", body: JSON.stringify({ paths: [ar.dataset.apprm] }) });
       loadApps(false);
     }

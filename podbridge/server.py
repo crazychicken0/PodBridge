@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -32,6 +33,11 @@ class JellyfinIn(BaseModel):
 class DecisionIn(BaseModel):
     action: str
     fields: list[str] | None = None
+
+
+class IpodAppIn(BaseModel):
+    serial: str
+    bundle: str
 
 
 class PathsIn(BaseModel):
@@ -286,14 +292,38 @@ def create(app_core: App) -> FastAPI:
                        | {"path": a["dir"], "removed": a["dir"].lower() in gone,
                           "on_ipods": [names.get(r["device"], r["device"]) for r in ins],
                           "outdated_on": [names.get(r["device"], r["device"]) for r in ins if r["added"] != a["added"]]})
-        ipods = []
+        mine = {d.split("/", 1)[1].lower() for a in nanoapps.library_apps() for _, d in a["plan"]
+                if d.lower().startswith("apps/")}
+        ipods, ipod_apps = [], []
         for i in core.ipods.values():
             if i.kind != NANO7:
                 continue
             ok = nanoapps.nanoapps_present(i.root)
-            ipods.append({"name": i.name, "serial": i.serial, "nanoapps": ok,
-                          "bundles": nanoapps.installed_bundles(i.root) if ok else []})
-        return {"apps": out, "ipods": ipods, "guide": nanoapps.GUIDE, "categories": nanoapps.CATEGORIES}
+            bundles = nanoapps.installed_bundles(i.root) if ok else []
+            ipods.append({"name": i.name, "serial": i.serial, "nanoapps": ok, "bundles": bundles})
+            # apps on the iPod that didn't come from PodBridge (built in, or copied by hand)
+            for b in bundles:
+                if b.lower() not in mine:
+                    ipod_apps.append({"device": i.name, "serial": i.serial, "bundle": b,
+                                      "name": re.sub(r"\.nanoapps?$", "", b, flags=re.I)})
+        return {"apps": out, "ipods": ipods, "ipod_apps": ipod_apps, "guide": nanoapps.GUIDE,
+                "categories": nanoapps.CATEGORIES}
+
+    @api.post("/api/ipod-apps/uninstall")
+    def ipod_app_uninstall(body: IpodAppIn):
+        """Delete an app from the iPod right now (apps that didn't come from PodBridge)."""
+        from . import nanoapps
+        if core.sync.progress["running"]:
+            raise HTTPException(409, "Wait for the sync to finish first.")
+        info = next((i for i in core.ipods.values() if i.serial == body.serial), None)
+        if info is None:
+            raise HTTPException(404, "That iPod isn't connected.")
+        bundle = next((b for b in nanoapps.installed_bundles(info.root) if b == body.bundle), None)
+        if bundle is None:
+            raise HTTPException(404, "That app isn't on the iPod.")
+        nanoapps.uninstall(info.root, [f"Apps/{bundle}"])
+        log.info("app %s uninstalled from %s", bundle, info.name)
+        return {"ok": True}
 
     @api.get("/api/napps/store")
     def napps_store(tab: str = "recent", q: str = "", category: str = ""):
