@@ -1,0 +1,79 @@
+"""Start PodBridge:  python -m podbridge [--background] [--browser]"""
+from __future__ import annotations
+
+import argparse
+import logging
+import logging.handlers
+import socket
+import sys
+import threading
+import time
+import webbrowser
+
+import uvicorn
+
+from . import config
+
+
+def _port_busy(port: int) -> bool:
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="podbridge")
+    ap.add_argument("--background", action="store_true", help="no window (e.g. when started with Windows)")
+    ap.add_argument("--browser", action="store_true", help="open in the default browser instead of an app window")
+    args = ap.parse_args()
+
+    port = int(config.load()["ui_port"])
+    url = f"http://127.0.0.1:{port}/"
+    if _port_busy(port):  # already running: just show it
+        if not args.background:
+            _show(url, args.browser, None)
+        return
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s",
+                        handlers=[logging.handlers.RotatingFileHandler(config.LOG_FILE, maxBytes=2_000_000,
+                                                                       backupCount=2, encoding="utf-8"),
+                                  logging.StreamHandler(sys.stderr) if sys.stderr else logging.NullHandler()])
+    from .core import App
+    from .server import create
+
+    core = App()
+    core.start()
+    server = uvicorn.Server(uvicorn.Config(create(core), host="127.0.0.1", port=port, log_level="warning"))
+    t = threading.Thread(target=server.run, daemon=True)
+    t.start()
+    while not server.started:
+        time.sleep(0.05)
+    logging.getLogger("podbridge").info("PodBridge ready at %s", url)
+
+    try:
+        if args.background:
+            t.join()
+        else:
+            _show(url, args.browser, t)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.should_exit = True
+        core.stop()
+
+
+def _show(url: str, browser: bool, server_thread):
+    if not browser:
+        try:
+            import webview  # pywebview: a real app window (Edge WebView2)
+            webview.create_window("PodBridge", url, width=1240, height=820, min_size=(420, 500))
+            webview.start()
+            return  # closing the window quits the app
+        except ImportError:
+            pass
+    webbrowser.open(url)
+    if server_thread is not None:
+        server_thread.join()
+
+
+if __name__ == "__main__":
+    main()

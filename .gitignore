@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.claude/
+*.log
+*.part
+.env
+settings.json
+state.db

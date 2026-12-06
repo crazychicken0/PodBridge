@@ -1,0 +1,641 @@
+"""HTTP API + UI (served on 127.0.0.1 only)."""
+from __future__ import annotations
+
+import hashlib
+import logging
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel
+
+from . import config, metadata
+from .core import App
+
+log = logging.getLogger("podbridge.server")
+UI_DIR = Path(__file__).parent / "ui"
+
+
+class UrlIn(BaseModel):
+    url: str
+
+
+class YouTubeIn(BaseModel):
+    url: str
+    kind: int = 2          # 2 movie, 32 music video
+
+
+class JellyfinIn(BaseModel):
+    ids: list[str]
+
+
+class DecisionIn(BaseModel):
+    action: str
+    fields: list[str] | None = None
+
+
+class PathsIn(BaseModel):
+    paths: list[str]
+
+
+class SongsIn(BaseModel):
+    songs: list[dict]
+
+
+class PlaylistIn(BaseModel):
+    name: str | None = None
+    items: list[str] | None = None
+
+
+def create(app_core: App) -> FastAPI:
+    api = FastAPI(title="PodBridge", docs_url=None, redoc_url=None)
+    core = app_core
+
+    @api.middleware("http")
+    async def same_origin_only(request, call_next):
+        # Block other websites open in your browser from poking the local API.
+        origin = request.headers.get("origin")
+        if request.method != "GET" and origin and not origin.startswith(
+                ("http://127.0.0.1", "http://localhost")):
+            return Response("forbidden", status_code=403)
+        return await call_next(request)
+
+    @api.get("/")
+    def index():
+        return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-store"})
+
+    @api.get("/api/status")
+    def status():
+        return {
+            "ipods": [i.as_dict() for i in core.ipods.values()],
+            "sync": core.sync.progress,
+            "downtify": {"status": core.downtify.status, "error": core.downtify.error,
+                         "url": core.downtify.base},
+            "library": {"root": str(core.library.root), "count": len(core.library.tracks()),
+                        "version": core.library.version},
+            "events": list(core.events)[-80:],
+        }
+
+    @api.get("/api/library")
+    def library():
+        out = []
+        for t in core.library.tracks():
+            out.append({k: t[k] for k in ("path", "title", "artist", "album", "year", "genre", "track",
+                                          "duration_ms", "has_cover", "has_lyrics", "ext")})
+        # which library songs are on which known iPod
+        on = {}
+        for row in core.state.q("SELECT path, device FROM links"):
+            on.setdefault(row["path"], []).append(row["device"])
+        gone = _removed_paths()
+        for t in out:
+            t["on_ipods"] = on.get(t["path"], [])
+            t["removed"] = t["path"].lower() in gone
+        return out
+
+    def _removed_paths() -> set[str]:
+        return {e["path"].lower() for e in core.state.exclusions()}
+
+    @api.post("/api/ipod/remove")
+    def ipod_remove(body: PathsIn):
+        """Take these library items off the iPod(s) at the next sync; the library keeps them."""
+        links = {}
+        for row in core.state.q("SELECT path, device FROM links"):
+            links.setdefault(row["path"].lower(), set()).add(row["device"])
+        connected = {i.serial for i in core.ipods.values()}
+        known = {r["device"] for r in core.state.q("SELECT device FROM devices")}
+        n = 0
+        for p in body.paths:
+            devs = links.get(p.lower()) or connected or known
+            for d in devs:
+                core.state.exclude(d, [p])
+            n += bool(devs)
+        _changed()
+        log.info("Marked %d item(s) to be removed from the iPod at the next sync", n)
+        return {"marked": n}
+
+    @api.post("/api/ipod/restore")
+    def ipod_restore(body: PathsIn):
+        """Undo a removal: the items go back on the iPod at the next sync."""
+        devs = {e["device"] for e in core.state.exclusions()}
+        for d in devs:
+            core.state.include(d, body.paths)
+        _changed()
+        return {"restored": len(body.paths)}
+
+    @api.get("/api/cover")
+    def cover(path: str):
+        p = Path(path)
+        if not _in_library(p):
+            raise HTTPException(404)
+        data = metadata.get_cover(p)
+        if not data:
+            raise HTTPException(404)
+        etag = hashlib.md5(data[:4096]).hexdigest()
+        return Response(data, media_type="image/png" if data[:4] == b"\x89PNG" else "image/jpeg",
+                        headers={"Cache-Control": "max-age=86400", "ETag": etag})
+
+    @api.get("/api/track")
+    def track(path: str):
+        p = Path(path)
+        if not _in_library(p) or not p.exists():
+            raise HTTPException(404)
+        info = metadata.read_info(p)
+        return info
+
+    @api.get("/api/audio")
+    def audio(path: str):
+        p = Path(path)
+        if not _in_library(p) or not p.exists():
+            raise HTTPException(404)
+        return FileResponse(p)
+
+    @api.post("/api/download")
+    def download(body: UrlIn):
+        url = body.url.strip()
+        if not url.startswith(("http://", "https://")):
+            raise HTTPException(400, "Paste a Spotify or YouTube link")
+        try:
+            res = core.downtify.download(url)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        log.info("Queued %d song(s) from %s%s", res["queued"], res["name"] or url,
+                 f" ({res['already']} already in library)" if res["already"] else "")
+        return res
+
+    @api.get("/api/search")
+    def search(q: str):
+        q = q.strip()
+        if not q:
+            return []
+        try:
+            songs = core.downtify.search(q)
+        except RuntimeError as e:
+            raise HTTPException(502, str(e))
+        import re
+        have = {t["key"] for t in core.state.all_tracks()}
+
+        def base(s):
+            return re.sub(r"\s*[\(\[].*?[\)\]]", "", s or "")
+
+        out = []
+        for s in songs:
+            artists = s.get("artists") or []
+            first = artists[0] if artists else ""
+            keys = {metadata.match_key(first, s["name"]), metadata.match_key(first, base(s["name"])),
+                    metadata.match_key(", ".join(artists), s["name"])}
+            out.append({"title": s["name"], "artists": ", ".join(artists), "album": s.get("album_name") or "",
+                        "cover": s.get("cover_url") or "", "duration_ms": int(s.get("duration") or 0) * 1000,
+                        "explicit": bool(s.get("explicit")), "url": s.get("url") or "",
+                        "in_library": bool(keys & have), "song": s})
+        return out
+
+    @api.post("/api/search/download")
+    def search_download(body: SongsIn):
+        if not body.songs:
+            raise HTTPException(400, "Pick at least one song")
+        try:
+            res = core.downtify.download_songs(body.songs)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        names = ", ".join(s.get("name", "") for s in body.songs[:3]) + ("…" if len(body.songs) > 3 else "")
+        log.info("Queued %d song(s) from search: %s", res["queued"], names)
+        return res
+
+    @api.get("/api/queue")
+    def queue():
+        return core.downtify.queue()
+
+    # ------------------------------------------------------------------ videos
+    @api.get("/api/videos")
+    def videos():
+        on = {}
+        for row in core.state.q("SELECT path, device FROM links WHERE key LIKE 'video|%'"):
+            on.setdefault(row["path"], []).append(row["device"])
+        gone = _removed_paths()
+        out = []
+        for v in core.library.videos():
+            d = {k: v[k] for k in ("path", "title", "artist", "show", "season", "episode", "year", "kind",
+                                   "duration_ms", "size", "has_cover", "source")}
+            d["on_ipods"] = on.get(v["path"], [])
+            d["removed"] = v["path"].lower() in gone
+            out.append(d)
+        return out
+
+    # ------------------------------------------------------------------ audiobooks
+    @api.get("/api/audiobooks")
+    def audiobooks():
+        on = {}
+        for row in core.state.q("SELECT path, device FROM links WHERE key LIKE 'book|%'"):
+            on.setdefault(row["path"], []).append(row["device"])
+        gone = _removed_paths()
+        return [{k: b[k] for k in ("path", "title", "author", "year", "duration_ms", "size", "has_cover")}
+                | {"on_ipods": on.get(b["path"], []), "removed": b["path"].lower() in gone}
+                for b in core.library.audiobooks()]
+
+    @api.post("/api/audiobooks/upload")
+    async def audiobook_upload(request: Request, filename: str, title: str = "", author: str = ""):
+        """The file is the raw request body (no multipart), streamed to disk."""
+        import secrets
+
+        if Path(filename).suffix.lower() not in core.library.BOOK_EXTS:
+            raise HTTPException(400, f"{Path(filename).suffix or 'This file type'} isn't supported. Use "
+                                     + ", ".join(sorted(core.library.BOOK_EXTS)))
+        tmp = config.audiobooks_dir() / f".upload-{secrets.token_hex(6)}.part"
+        try:
+            with tmp.open("wb") as f:
+                async for chunk in request.stream():
+                    f.write(chunk)
+            if tmp.stat().st_size == 0:
+                raise HTTPException(400, "The file is empty")
+            import asyncio
+            dest = await asyncio.to_thread(core.library.save_audiobook, tmp, filename, title, author)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        finally:
+            tmp.unlink(missing_ok=True)
+        core._wake.set()
+        return {"path": str(dest)}
+
+    @api.get("/api/audiobook/cover")
+    def audiobook_cover(path: str):
+        p = Path(path)
+        if not _in_library(p):
+            raise HTTPException(404)
+        data = metadata.get_cover(p)
+        if not data:
+            raise HTTPException(404)
+        return Response(data, media_type="image/png" if data[:4] == b"\x89PNG" else "image/jpeg",
+                        headers={"Cache-Control": "max-age=86400"})
+
+    # ------------------------------------------------------------------ NanoApps
+    @api.get("/api/apps")
+    def apps():
+        from . import nanoapps
+        from .devices import NANO7
+        installs: dict[str, list] = {}
+        for r in core.state.app_installs():
+            installs.setdefault(r["app_id"], []).append(r)
+        gone = _removed_paths()
+        names = {r["device"]: r["name"] for r in core.state.q("SELECT device, name FROM devices")}
+        out = []
+        for a in nanoapps.library_apps():
+            ins = installs.get(a["id"], [])
+            out.append({k: a.get(k) for k in ("id", "name", "version", "category", "tagline", "description",
+                                              "author", "source", "slug", "filename", "size", "plan", "skipped",
+                                              "has_icon", "store_updated")}
+                       | {"path": a["dir"], "removed": a["dir"].lower() in gone,
+                          "on_ipods": [names.get(r["device"], r["device"]) for r in ins],
+                          "outdated_on": [names.get(r["device"], r["device"]) for r in ins if r["added"] != a["added"]]})
+        ipods = []
+        for i in core.ipods.values():
+            if i.kind != NANO7:
+                continue
+            ok = nanoapps.nanoapps_present(i.root)
+            ipods.append({"name": i.name, "serial": i.serial, "nanoapps": ok,
+                          "bundles": nanoapps.installed_bundles(i.root) if ok else []})
+        return {"apps": out, "ipods": ipods, "guide": nanoapps.GUIDE, "categories": nanoapps.CATEGORIES}
+
+    @api.get("/api/napps/store")
+    def napps_store(tab: str = "recent", q: str = "", category: str = ""):
+        from . import nanoapps
+        try:
+            items = nanoapps.store_list(tab, q, category)
+        except Exception as e:
+            raise HTTPException(502, f"Couldn't reach napps.store: {e}")
+        have = {a.get("slug"): a for a in nanoapps.library_apps() if a.get("slug")}
+        for it in items:
+            mine = have.get(it["slug"])
+            it["in_library"] = bool(mine)
+            it["update"] = bool(mine) and (mine.get("version") != it.get("version")
+                                           or (mine.get("store_updated") or "") < (it.get("updatedAt") or ""))
+        return items
+
+    @api.get("/api/napps/icon")
+    def napps_icon(u: str):
+        from . import nanoapps
+        try:
+            data = nanoapps.store_icon(u)
+        except ValueError:
+            raise HTTPException(404)
+        except Exception as e:
+            raise HTTPException(502, str(e))
+        return Response(data, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
+    @api.post("/api/napps/install/{slug}")
+    async def napps_install(slug: str):
+        import asyncio
+        from . import nanoapps
+        try:
+            a = await asyncio.to_thread(nanoapps.add_from_store, slug)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        except Exception as e:
+            raise HTTPException(502, f"Couldn't get the app from napps.store: {e}")
+        core.state.include_all([a["dir"]])
+        _changed()
+        return {"id": a["id"], "name": a["name"], "plan": a["plan"]}
+
+    @api.post("/api/apps/upload")
+    async def apps_upload(request: Request, filename: str):
+        import asyncio
+        import secrets
+        from . import nanoapps
+        tmp = nanoapps.apps_dir() / f".upload-{secrets.token_hex(6)}.part"
+        try:
+            size = 0
+            with tmp.open("wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > nanoapps.MAX_PACKAGE:
+                        raise HTTPException(400, "That file is too large for an app package")
+                    f.write(chunk)
+            if size == 0:
+                raise HTTPException(400, "The file is empty")
+            a = await asyncio.to_thread(nanoapps.add_from_file, tmp, filename)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        finally:
+            tmp.unlink(missing_ok=True)
+        core.state.include_all([a["dir"]])
+        _changed()
+        return {"id": a["id"], "name": a["name"], "plan": a["plan"]}
+
+    @api.get("/api/apps/{app_id}/icon")
+    def app_icon(app_id: str):
+        from . import nanoapps
+        a = nanoapps.get_app(app_id)
+        f = a and Path(a["dir"]) / "icon.png"
+        if not f or not f.exists():
+            raise HTTPException(404)
+        return FileResponse(f, media_type="image/png")
+
+    @api.delete("/api/apps/{app_id}")
+    def app_delete(app_id: str):
+        """Delete from the library; the next sync removes it from every iPod it's on."""
+        from . import nanoapps
+        if not nanoapps.get_app(app_id):
+            raise HTTPException(404)
+        nanoapps.delete_app(app_id)
+        _changed()
+        return {"ok": True}
+
+    @api.get("/api/video/cover")
+    def video_cover(path: str):
+        from . import video as vmod
+        p = Path(path)
+        if not _in_library(p):
+            raise HTTPException(404)
+        data = vmod.get_cover(p)
+        if not data:
+            raise HTTPException(404)
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+    @api.get("/api/video/file")
+    def video_file(path: str):
+        p = Path(path)
+        if not _in_library(p) or not p.exists():
+            raise HTTPException(404)
+        return FileResponse(p, media_type="video/mp4")
+
+    @api.get("/api/video/jobs")
+    def video_jobs():
+        return core.videos.list()
+
+    @api.post("/api/video/jobs/{job_id}/cancel")
+    def video_cancel(job_id: int):
+        return {"ok": core.videos.cancel(job_id)}
+
+    @api.post("/api/video/jobs/clear")
+    def video_clear():
+        core.videos.clear_finished()
+        return {"ok": True}
+
+    @api.post("/api/video/youtube")
+    def video_youtube(body: YouTubeIn):
+        url = body.url.strip()
+        if not url.startswith(("http://", "https://")):
+            raise HTTPException(400, "Paste a YouTube link (video or playlist)")
+        if body.kind not in (2, 32):
+            raise HTTPException(400, "kind must be 2 (movie) or 32 (music video)")
+        try:
+            return core.videos.add_youtube(url, body.kind)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    def _jf():
+        from .jellyfin import Jellyfin, JellyfinError
+        c = config.load()
+        try:
+            return Jellyfin(c["jellyfin_url"], c["jellyfin_api_key"], c["jellyfin_user"])
+        except JellyfinError as e:
+            raise HTTPException(400, str(e))
+
+    def _jf_call(fn):
+        from .jellyfin import JellyfinError
+        jf = _jf()
+        try:
+            return fn(jf)
+        except JellyfinError as e:
+            raise HTTPException(502, str(e))
+        finally:
+            jf.close()
+
+    @api.get("/api/jellyfin/test")
+    def jf_test():
+        return _jf_call(lambda jf: {"users": jf.users(), "user_id": jf.uid})
+
+    @api.get("/api/jellyfin/search")
+    def jf_search(q: str = "", types: str = "Movie,Series", start: int = 0):
+        allowed = {"Movie", "Series", "Episode", "MusicVideo", "Video"}
+        types = ",".join(t for t in types.split(",") if t in allowed) or "Movie,Series"
+        res = _jf_call(lambda jf: jf.search(q, types=types, start=max(start, 0)))
+        have = core.state.video_sources()
+        for it in res["items"]:
+            it["in_library"] = f"jellyfin:{it['id']}" in have
+        return res
+
+    @api.get("/api/jellyfin/episodes/{series_id}")
+    def jf_episodes(series_id: str):
+        eps = _jf_call(lambda jf: jf.episodes(series_id))
+        have = core.state.video_sources()
+        for it in eps:
+            it["in_library"] = f"jellyfin:{it['id']}" in have
+        return eps
+
+    @api.get("/api/jellyfin/image/{item_id}")
+    def jf_image(item_id: str):
+        data = _jf_call(lambda jf: jf.image(item_id, 300))
+        if not data:
+            raise HTTPException(404)
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+    @api.post("/api/video/jellyfin")
+    def video_jellyfin(body: JellyfinIn):
+        if not body.ids:
+            raise HTTPException(400, "Pick at least one movie or episode")
+        from .jellyfin import JellyfinError
+        try:
+            return core.videos.add_jellyfin(body.ids)
+        except JellyfinError as e:
+            raise HTTPException(502, str(e))
+
+    # ------------------------------------------------------------------ playlists
+    def _pl_out(p: dict) -> dict:
+        songs = {t["path"]: t for t in core.library.tracks()}
+        vids = {v["path"]: v for v in core.library.videos()}
+        items = []
+        for path in p["items"]:
+            t, v = songs.get(path), vids.get(path)
+            if t:
+                items.append({"path": path, "title": t["title"], "artist": t["artist"], "album": t["album"],
+                              "duration_ms": t["duration_ms"], "has_cover": t["has_cover"], "video": False})
+            elif v:
+                items.append({"path": path, "title": v["title"], "artist": v["show"] or v["artist"] or "",
+                              "album": "", "duration_ms": v["duration_ms"], "has_cover": v["has_cover"],
+                              "video": True})
+            else:
+                items.append({"path": path, "title": Path(path).stem, "artist": "", "album": "",
+                              "duration_ms": 0, "has_cover": 0, "video": False, "missing": True})
+        return {"id": p["id"], "name": p["name"], "items": items,
+                "duration_ms": sum(i["duration_ms"] or 0 for i in items)}
+
+    def _pl_get(pid: int) -> dict:
+        p = core.state.playlist(pid)
+        if not p:
+            raise HTTPException(404, "No such playlist")
+        return p
+
+    def _changed():
+        core.library.version += 1      # lets a plugged-in iPod pick the change up
+
+    @api.get("/api/playlists")
+    def playlists():
+        return [{"id": p["id"], "name": p["name"], "count": len(p["items"])} for p in core.state.playlists()]
+
+    @api.get("/api/playlists/{pid}")
+    def playlist(pid: int):
+        return _pl_out(_pl_get(pid))
+
+    @api.post("/api/playlists")
+    def playlist_create(body: PlaylistIn):
+        name = (body.name or "").strip()
+        if not name:
+            raise HTTPException(400, "Give the playlist a name")
+        pid = core.state.create_playlist(name, [p for p in (body.items or []) if _in_library(Path(p))])
+        _changed()
+        log.info("Created playlist '%s'", name)
+        return _pl_out(_pl_get(pid))
+
+    @api.put("/api/playlists/{pid}")
+    def playlist_update(pid: int, body: PlaylistIn):
+        _pl_get(pid)
+        name = body.name.strip() if body.name is not None else None
+        if name == "":
+            raise HTTPException(400, "Give the playlist a name")
+        items = [p for p in body.items if _in_library(Path(p))] if body.items is not None else None
+        core.state.update_playlist(pid, name=name, items=items)
+        _changed()
+        return _pl_out(_pl_get(pid))
+
+    @api.post("/api/playlists/{pid}/add")
+    def playlist_add(pid: int, body: PlaylistIn):
+        p = _pl_get(pid)
+        new = [x for x in (body.items or []) if _in_library(Path(x)) and x not in p["items"]]
+        core.state.update_playlist(pid, items=p["items"] + new)
+        _changed()
+        return {"added": len(new), "skipped": len(body.items or []) - len(new), "name": p["name"]}
+
+    @api.delete("/api/playlists/{pid}")
+    def playlist_delete(pid: int):
+        p = _pl_get(pid)
+        core.state.delete_playlist(pid)
+        _changed()
+        log.info("Deleted playlist '%s' (it will be removed from iPods at the next sync)", p["name"])
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ metadata check + review
+    @api.get("/api/review")
+    def review_status():
+        return core.review_status() | {"unchecked": len(core.state.unreviewed_tracks())}
+
+    @api.post("/api/review/check")
+    def review_check(body: PlaylistIn | None = None):
+        try:
+            return core.check_metadata((body.items or None) if body else None)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+
+    @api.post("/api/review/stop")
+    def review_stop():
+        core.review["stop"] = True
+        return {"ok": True}
+
+    @api.get("/api/review/items")
+    def review_items():
+        return core.review_items()
+
+    @api.get("/api/review/{item_id}/cover")
+    def review_cover(item_id: int):
+        data = core.review_cover(item_id)
+        if not data:
+            raise HTTPException(404)
+        return Response(data, media_type="image/png" if data[:4] == b"\x89PNG" else "image/jpeg")
+
+    @api.post("/api/review/{item_id}")
+    def review_decide(item_id: int, body: DecisionIn):
+        if body.action not in ("change", "keep"):
+            raise HTTPException(400, "action must be 'change' or 'keep'")
+        try:
+            return core.review_decide(item_id, body.action, body.fields)
+        except KeyError:
+            raise HTTPException(404, "Already decided")
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+
+    @api.post("/api/sync/{drive}")
+    def sync(drive: str):
+        d = _drive(drive)
+        if core.sync.progress["running"]:
+            raise HTTPException(409, "A sync is already running")
+        core.run_sync(d)
+        return {"ok": True}
+
+    @api.post("/api/eject/{drive}")
+    def eject(drive: str):
+        try:
+            return {"ok": core.eject(_drive(drive))}
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+
+    @api.post("/api/rescan")
+    def rescan():
+        return core.library.scan()
+
+    @api.get("/api/settings")
+    def get_settings():
+        return config.load()
+
+    @api.post("/api/settings")
+    def set_settings(body: dict):
+        return config.save(body)
+
+    @api.post("/api/open-library")
+    def open_library():
+        import os
+        os.startfile(core.library.root)  # noqa: S606 - opens Explorer
+        return {"ok": True}
+
+    def _drive(drive: str) -> str:
+        d = drive[0].upper() + ":\\"
+        if d not in core.ipods:
+            raise HTTPException(404, "iPod not connected")
+        return d
+
+    def _in_library(p: Path) -> bool:
+        try:
+            p.resolve().relative_to(core.library.root.resolve())
+            return True
+        except ValueError:
+            return False
+
+    return api

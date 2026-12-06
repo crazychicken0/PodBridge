@@ -1,0 +1,1431 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PodBridge</title>
+<style>
+:root {
+  --bg: #f4f4f6; --panel: #ffffff; --ink: #18181b; --muted: #6b6b76; --line: #e4e4e9;
+  --accent: #2563eb; --accent-ink: #fff; --ok: #16a34a; --warn: #d97706; --bad: #dc2626;
+  --chip: #eef2ff; --row: #fafafb;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111114; --panel: #1b1b20; --ink: #ececf1; --muted: #9a9aa6; --line: #2c2c34;
+    --accent: #5b8cff; --accent-ink: #fff; --chip: #23263a; --row: #1f1f25; }
+}
+* { box-sizing: border-box; }
+:root { color-scheme: light dark; --sb: rgba(127,127,140,.38); --sb-hover: rgba(127,127,140,.62); }
+/* slim, theme-coloured scrollbars instead of the default grey/white ones */
+* { scrollbar-width: thin; scrollbar-color: var(--sb) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--sb); border-radius: 99px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--sb-hover); background-clip: content-box; border: 2px solid transparent; }
+::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line);
+  background: var(--panel); position: sticky; top: 0; z-index: 5; }
+header h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+header .sp { flex: 1; }
+.pill { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+.pill.ok::before, .pill.bad::before, .pill.warn::before { content: "●"; margin-right: 5px; }
+.pill.ok::before { color: var(--ok); } .pill.bad::before { color: var(--bad); } .pill.warn::before { color: var(--warn); }
+main { display: grid; grid-template-columns: 340px 1fr; gap: 16px; padding: 16px 20px; max-width: 1500px; margin: 0 auto; }
+@media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 12px 16px; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 7px 12px;
+  border-radius: 8px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button:disabled { opacity: .5; cursor: default; }
+input[type=text], input[type=search] { font: inherit; width: 100%; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.row { display: flex; gap: 8px; align-items: center; }
+.ipod { display: flex; gap: 12px; align-items: flex-start; }
+.ipod svg { flex: none; }
+.ipod .name { font-weight: 600; font-size: 15px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.bar { height: 6px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 8px 0 4px; }
+.bar > div { height: 100%; background: var(--accent); transition: width .3s; }
+.empty { color: var(--muted); padding: 6px 0; }
+.q { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.q:first-child { border-top: 0; }
+.q img { width: 34px; height: 34px; border-radius: 4px; object-fit: cover; background: var(--line); }
+.q .t { flex: 1; min-width: 0; }
+.q .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.err { color: var(--bad); font-size: 12px; margin-top: 6px; }
+.lib-head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.lib-head input { max-width: 320px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; background: var(--panel); cursor: pointer; user-select: none; }
+td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+tr:hover td { background: var(--row); cursor: pointer; }
+td.art { width: 44px; padding-right: 0; }
+td.art img, td.art span { width: 36px; height: 36px; border-radius: 4px; object-fit: cover; display: block; background: var(--line); }
+.tags span { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--chip); color: var(--muted); margin-right: 3px; }
+.tags span.on { color: var(--accent); }
+.tags span.rm { color: var(--bad); }
+td.right { text-align: right; white-space: nowrap; }
+td.right button { padding: 3px 8px; font-size: 12px; }
+.tablewrap { max-height: calc(100vh - 170px); overflow: auto; }
+@media (max-width: 860px) { .tablewrap { max-height: none; } .hide-sm { display: none; } }
+.log { font: 12px/1.5 ui-monospace, Consolas, monospace; max-height: 220px; overflow: auto; white-space: pre-wrap; color: var(--muted); }
+.log .WARNING { color: var(--warn); } .log .ERROR { color: var(--bad); }
+dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 0;
+  width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
+dialog::backdrop { background: rgba(0,0,0,.45); }
+.dlg { display: grid; grid-template-columns: 180px 1fr; gap: 16px; padding: 18px; }
+@media (max-width: 560px) { .dlg { grid-template-columns: 1fr; } }
+.dlg img { width: 180px; height: 180px; object-fit: cover; border-radius: 8px; background: var(--line); }
+.dlg h3 { margin: 0 0 4px; font-size: 18px; }
+.lyrics { white-space: pre-wrap; max-height: 260px; overflow: auto; background: var(--bg); padding: 10px; border-radius: 8px; font-size: 13px; }
+.kv { display: grid; grid-template-columns: 90px 1fr; gap: 2px 10px; font-size: 13px; margin: 8px 0; }
+.kv div:nth-child(odd) { color: var(--muted); }
+label.chk { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
+select, input[type=password], input[type=url] { font: inherit; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+input[type=password], input[type=url] { width: 100%; }
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+.tabs button { padding: 4px 12px; border-radius: 99px; font-size: 13px; }
+.tabs button.on { background: var(--chip); border-color: var(--accent); color: var(--accent); }
+.vq { padding: 7px 0; border-top: 1px solid var(--line); }
+.vq:first-child { border-top: 0; }
+.vq .top { display: flex; gap: 8px; align-items: center; }
+.vq .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vq .bar { margin: 5px 0 0; height: 4px; }
+.linkbtn { border: 0; background: none; color: var(--accent); padding: 0 2px; font-size: 12px; }
+.jfgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; padding: 4px 0; }
+.jfitem { font-size: 12px; }
+.jfitem .poster { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; background: var(--line); display: block; }
+.jfitem .nm { font-weight: 600; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jfitem button { width: 100%; margin-top: 4px; padding: 4px 6px; font-size: 12px; }
+.eps { max-height: 52vh; overflow: auto; }
+.eps label.chk { border-top: 1px solid var(--line); font-size: 13px; }
+td.art img.vposter { width: 36px; height: 54px; }
+#jfDlg, #videoDlg, #searchDlg { width: min(860px, calc(100vw - 32px)); }
+.sr { display: flex; gap: 10px; align-items: center; padding: 7px 4px; border-top: 1px solid var(--line); }
+.sr:first-child { border-top: 0; }
+.sr img, .sr .noimg { width: 44px; height: 44px; border-radius: 5px; object-fit: cover; background: var(--line); flex: none; }
+.sr .t { flex: 1; min-width: 0; }
+.sr .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sr .e { font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--line); color: var(--muted); margin-left: 4px; }
+.sr input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+.sr button { padding: 4px 12px; flex: none; }
+video { width: 100%; border-radius: 8px; background: #000; }
+[hidden] { display: none !important; }
+td.sel, th.sel { width: 28px; padding-right: 0; }
+td.sel input, th.sel input { width: 16px; height: 16px; cursor: pointer; accent-color: var(--accent); }
+tr.picked td { background: var(--chip); }
+.appnote { font-size: 13px; padding: 10px 12px; border-radius: 10px; background: var(--chip); margin-bottom: 12px; line-height: 1.5; }
+.appnote.warn { border: 1px solid var(--bad); }
+.appnote a, .appdlg a { color: var(--accent); }
+.apphead h3 { margin: 0; font-size: 14px; }
+.apphead input[type=search] { width: 220px; }
+.approw { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line, #333); }
+.approw .appmain { flex: 1; min-width: 0; }
+.approw .appbtns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.approw .appbtns button { padding: 4px 9px; font-size: 12px; }
+.appicon { width: 44px; height: 44px; flex: none; border-radius: 10px; overflow: hidden; background: var(--chip);
+  display: grid; place-items: center; }
+.appicon img { width: 100%; height: 100%; object-fit: cover; }
+.appicon.big { width: 64px; height: 64px; border-radius: 14px; }
+.noicon { color: var(--muted); }
+.storegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.storeapp { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 8px; border-radius: 12px;
+  background: var(--chip); cursor: pointer; text-align: center; }
+.storeapp .appicon { width: 56px; height: 56px; border-radius: 13px; }
+.storeapp .nm { font-size: 13px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.storeapp button { padding: 3px 12px; font-size: 12px; margin-top: 2px; }
+.appdesc { white-space: pre-wrap; font-size: 13px; max-height: 260px; overflow: auto; margin: 8px 0; }
+.bookdrop { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px; margin-bottom: 10px;
+  border: 1.5px dashed var(--line, #444); border-radius: 10px; }
+.bookdrop.over { border-color: var(--accent); background: var(--chip); }
+.bookdrop #bookMsg { flex-basis: 100%; }
+.bookdrop #bookMsg:empty { display: none; }
+.selbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 8px;
+  background: var(--chip); border-radius: 10px; font-size: 13px; }
+.selbar select { padding: 5px 8px; }
+.selbar button { padding: 5px 10px; }
+.fillbar { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); margin: -4px 0 8px; }
+.fillbar .bar { flex: 1; max-width: 240px; margin: 0; height: 4px; }
+#revDlg { width: min(760px, calc(100vw - 32px)); }
+.rv-covers { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 12px; }
+.rv-cov { text-align: center; font-size: 11px; color: var(--muted); }
+.rv-cov img, .rv-cov .noimg { width: 150px; height: 150px; border-radius: 8px; object-fit: cover; background: var(--line); display: block; margin-bottom: 4px; }
+.rv-cov.new img { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rv-arrow { align-self: center; font-size: 22px; color: var(--muted); }
+.rv-song { flex: 1; min-width: 0; }
+.rv-song h4 { margin: 0 0 2px; font-size: 17px; }
+.rv-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rv-tbl td { padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.rv-tbl tr:hover td { background: none; cursor: default; }
+.rv-tbl td.f { color: var(--muted); width: 90px; white-space: nowrap; }
+.rv-tbl td.o { color: var(--muted); text-decoration: line-through; text-decoration-color: rgba(127,127,140,.6); }
+.rv-tbl td.o.empty { text-decoration: none; font-style: italic; }
+.rv-tbl td.n { font-weight: 600; }
+.rv-tbl td.c { width: 24px; }
+.rv-tbl input { width: 16px; height: 16px; accent-color: var(--accent); }
+.rv-lyr { white-space: pre-wrap; max-height: 110px; overflow: auto; font-weight: 400; font-size: 12px; color: var(--muted);
+  background: var(--bg); border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
+.rv-btns { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
+.rv-btns .big { padding: 9px 18px; font-size: 14px; }
+@media (max-width: 560px) { .rv-covers { flex-wrap: wrap; } .rv-cov img, .rv-cov .noimg { width: 110px; height: 110px; } }
+.plgrid { display: grid; grid-template-columns: 230px 1fr; gap: 16px; }
+@media (max-width: 860px) { .plgrid { grid-template-columns: 1fr; } }
+.pllist { display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 230px); overflow: auto; }
+.pllist button { text-align: left; border: 0; border-radius: 8px; padding: 8px 10px; display: flex; gap: 8px; align-items: center; }
+.pllist button:hover { background: var(--row); }
+.pllist button.on { background: var(--chip); color: var(--accent); }
+.pllist .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plhead { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.plhead h3 { margin: 0; font-size: 18px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#plItems tr[draggable] td.grip { cursor: grab; color: var(--muted); width: 18px; padding-right: 0; user-select: none; }
+#plItems tr.dragover td { box-shadow: inset 0 2px 0 var(--accent); }
+#plItems tr.missing td { opacity: .5; }
+#plItems td.alb { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1150px) { #plItems td.alb { display: none; } }
+td.acts { white-space: nowrap; text-align: right; width: 1%; }
+td.acts button { padding: 2px 7px; font-size: 12px; }
+button.danger { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>PodBridge</h1>
+  <span class="sp"></span>
+  <span id="dtPill" class="pill">Downtify…</span>
+  <button id="settingsBtn" title="Settings">Settings</button>
+</header>
+
+<main>
+  <section>
+    <div class="card" id="ipodCard">
+      <h2>iPod</h2>
+      <div id="ipods"><div class="empty">Plug in your iPod. It syncs automatically.</div></div>
+      <div id="syncBox" hidden>
+        <div class="bar"><div id="syncBar" style="width:0"></div></div>
+        <div class="small muted" id="syncText"></div>
+      </div>
+      <div class="small muted" id="lastSync"></div>
+    </div>
+
+    <div class="card">
+      <h2>Download from Spotify / YouTube</h2>
+      <form id="dlForm" class="row">
+        <input id="dlUrl" type="search" placeholder="Search for a song, or paste a link" autocomplete="off">
+        <button class="primary" id="dlBtn">Go</button>
+      </form>
+      <div id="dlMsg" class="small muted" style="margin-top:6px"></div>
+      <div id="queue" style="margin-top:8px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Videos for the nano 7G</h2>
+      <div class="tabs" id="vTabs">
+        <button class="on" data-vtab="yt">YouTube</button>
+        <button data-vtab="jf">Jellyfin</button>
+      </div>
+      <form id="ytForm" data-vpane="yt">
+        <div class="row">
+          <input id="ytUrl" type="text" placeholder="Paste a YouTube video or playlist link" autocomplete="off">
+          <button class="primary" id="ytBtn">Get</button>
+        </div>
+        <div class="row small muted" style="margin-top:6px">
+          Add as <select id="ytKind"><option value="2">Movie</option><option value="32">Music video</option></select>
+        </div>
+      </form>
+      <form id="jfForm" data-vpane="jf" hidden>
+        <div class="row">
+          <input id="jfQ" type="search" placeholder="Search movies and shows (empty = browse all)" autocomplete="off">
+          <button class="primary">Browse</button>
+        </div>
+        <div class="row small muted" style="margin-top:6px">
+          <select id="jfTypes"><option value="Movie,Series">Movies &amp; shows</option><option value="Movie">Movies</option><option value="Series">TV shows</option></select>
+        </div>
+      </form>
+      <div id="vMsg" class="small muted" style="margin-top:6px"></div>
+      <div id="vjobs" style="margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Activity</h2>
+      <div class="log" id="log"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="lib-head">
+      <h2 style="margin:0">Library</h2>
+      <div class="tabs" id="libTabs" style="margin:0">
+        <button class="on" data-ltab="songs">Songs</button>
+        <button data-ltab="videos">Videos</button>
+        <button data-ltab="books">Audiobooks</button>
+        <button data-ltab="apps">Apps</button>
+        <button data-ltab="playlists">Playlists</button>
+      </div>
+      <span class="muted small" id="libCount"></span>
+      <span style="flex:1"></span>
+      <input type="search" id="search" placeholder="Search title, artist, album">
+      <button id="fillBtn" title="Check songs for missing cover art, year or lyrics and wrong album or artist names">Check metadata</button>
+      <button id="revBtn" class="primary" hidden>Review changes</button>
+      <button id="openLib">Open folder</button>
+    </div>
+    <div class="fillbar" id="fillBar" hidden>
+      <div class="bar"><div id="fillProg" style="width:0"></div></div><span id="fillText"></span>
+      <button class="linkbtn" id="fillStop">Stop</button>
+    </div>
+    <div class="selbar" id="selBar" hidden>
+      <b id="selN"></b>
+      <select id="selPl"></select>
+      <button class="primary" id="selAdd">Add to playlist</button>
+      <button id="selFill">Check metadata</button>
+      <button id="selRm">Remove from iPod</button>
+      <button id="selBack" hidden>Put back on iPod</button>
+      <span style="flex:1"></span>
+      <button id="selClear">Clear selection</button>
+    </div>
+    <div class="tablewrap" id="songsPane">
+      <table>
+        <thead><tr>
+          <th class="sel"><input type="checkbox" id="selAll" title="Select all shown"></th>
+          <th></th><th data-k="title">Title</th><th data-k="artist">Artist</th>
+          <th data-k="album" class="hide-sm">Album</th><th data-k="year" class="hide-sm">Year</th>
+          <th class="hide-sm">Has</th>
+        </tr></thead>
+        <tbody id="lib"></tbody>
+      </table>
+    </div>
+    <div class="tablewrap" id="videosPane" hidden>
+      <table>
+        <thead><tr>
+          <th></th><th>Title</th><th>Type</th><th class="hide-sm">Length</th><th class="hide-sm">Size</th><th class="hide-sm">On</th>
+        </tr></thead>
+        <tbody id="vlib"></tbody>
+      </table>
+    </div>
+    <div id="booksPane" hidden>
+      <div class="bookdrop" id="bookDrop">
+        <button class="primary" id="bookUp">Upload audiobook</button>
+        <span class="muted small">or drop files here · MP3, M4B, M4A, AAC, FLAC, OGG, Opus, WAV · one file per book</span>
+        <input type="file" id="bookFile" multiple accept=".mp3,.m4b,.m4a,.aac,.flac,.ogg,.opus,.wav,audio/*" hidden>
+        <div class="small" id="bookMsg"></div>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr>
+            <th></th><th>Title</th><th>Author</th><th class="hide-sm">Length</th><th class="hide-sm">Size</th><th class="hide-sm">On</th><th></th>
+          </tr></thead>
+          <tbody id="blib"></tbody>
+        </table>
+      </div>
+    </div>
+    <div id="appsPane" hidden>
+      <div class="appnote" id="appNote"></div>
+      <div class="row apphead">
+        <h3>Your apps</h3><span style="flex:1"></span>
+        <button id="appFileBtn">Install from file…</button>
+        <input type="file" id="appFile" accept=".zip,.rar,.7z,.tar,.gz" hidden>
+      </div>
+      <div class="small" id="appMsg"></div>
+      <div id="appMine"></div>
+      <div class="row apphead" style="margin-top:18px">
+        <h3>napps.store</h3><span style="flex:1"></span>
+        <input type="search" id="storeQ" placeholder="Search napps.store">
+      </div>
+      <div class="tabs small" id="storeCats" style="margin:6px 0 10px;flex-wrap:wrap"></div>
+      <div class="storegrid" id="storeGrid"></div>
+    </div>
+    <dialog id="appDlg"></dialog>
+    <div id="plPane" class="plgrid" hidden>
+      <div>
+        <button class="primary" id="plNew" style="width:100%;margin-bottom:8px">New playlist</button>
+        <div class="pllist" id="plList"></div>
+      </div>
+      <div id="plDetail"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="searchDlg">
+  <div style="padding:18px">
+    <form class="row" id="srForm" style="margin-bottom:10px">
+      <input id="srQ" type="search" placeholder="Song, artist or album" autocomplete="off">
+      <button class="primary">Search</button>
+      <button type="button" onclick="this.closest('dialog').close()">Close</button>
+    </form>
+    <div class="row small" id="srBar" style="margin-bottom:6px" hidden>
+      <span class="muted" id="srCount" style="flex:1"></span>
+      <button type="button" class="primary" id="srGetSel" disabled>Download selected</button>
+    </div>
+    <div id="srBody" class="eps"></div>
+  </div>
+</dialog>
+<dialog id="revDlg">
+  <div style="padding:18px">
+    <div class="row" style="margin-bottom:12px">
+      <h3 style="margin:0;flex:1" id="revTitle">Review metadata</h3>
+      <span class="small muted" id="revScan"></span>
+      <button type="button" onclick="this.closest('dialog').close()">Close</button>
+    </div>
+    <div id="revBody"></div>
+  </div>
+</dialog>
+<dialog id="trackDlg"></dialog>
+<dialog id="videoDlg"></dialog>
+<dialog id="jfDlg">
+  <div style="padding:18px">
+    <div class="row" style="margin-bottom:10px">
+      <h3 style="margin:0;flex:1" id="jfTitle">Jellyfin</h3>
+      <button id="jfBack" hidden>Back</button>
+      <button onclick="this.closest('dialog').close()">Close</button>
+    </div>
+    <div id="jfBody"></div>
+  </div>
+</dialog>
+
+<dialog id="setDlg">
+  <form method="dialog" style="padding:18px">
+    <h3 style="margin-top:0">Settings</h3>
+    <label class="small muted">Music library folder</label>
+    <input type="text" id="s_library_dir" style="margin:4px 0 10px">
+    <label class="chk"><input type="checkbox" id="s_auto_sync"> Sync automatically when an iPod is plugged in</label>
+    <label class="chk"><input type="checkbox" id="s_push_to_ipod"> Copy new library songs to the iPod</label>
+    <label class="chk"><input type="checkbox" id="s_pull_from_ipod"> Copy songs that are only on the iPod to the library</label>
+    <label class="chk"><input type="checkbox" id="s_fetch_missing_metadata"> Fill in missing cover art, lyrics and year online (LRCLIB, iTunes Search)</label>
+    <label class="chk"><input type="checkbox" id="s_sync_playlists"> Sync playlists both ways</label>
+    <label class="small muted" style="display:block;margin-top:10px">FireWire GUID override (only if the nano 7G isn't recognised): <code>E=000A27001234ABCD</code></label>
+    <input type="text" id="s_guid" placeholder="drive letter = 16 hex digits" style="margin-top:4px">
+    <h4 style="margin:16px 0 6px">Videos &amp; Jellyfin</h4>
+    <label class="chk"><input type="checkbox" id="s_videos_to_ipod"> Copy videos to the iPod (nano 7G only)</label>
+    <label class="small muted">Jellyfin server address</label>
+    <input type="url" id="s_jellyfin_url" placeholder="http://192.168.1.10:8096" style="margin:4px 0 8px">
+    <label class="small muted">API key (Jellyfin → Dashboard → API Keys → +)</label>
+    <input type="password" id="s_jellyfin_api_key" autocomplete="off" style="margin:4px 0 8px">
+    <label class="small muted">Jellyfin user whose library to show (blank = first user)</label>
+    <input type="text" id="s_jellyfin_user" style="margin:4px 0 8px">
+    <label class="chk"><input type="checkbox" id="s_jellyfin_server_transcode"> Let the server shrink videos before downloading (much smaller downloads)</label>
+    <div class="row small"><button type="button" id="jfTest">Test connection</button><span id="jfTestMsg" class="muted"></span></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button value="cancel">Cancel</button>
+      <button class="primary" id="saveSet" value="ok">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const gb = b => (b / 1e9).toFixed(b > 1e10 ? 0 : 1) + " GB";
+const api = async (path, opts = {}) => {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const ct = r.headers.get("content-type") || "";
+  const body = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) {
+    const d = body && body.detail !== undefined ? body.detail : body;
+    throw new Error(typeof d === "string" ? d : (Array.isArray(d) ? d.map(x => x.msg || JSON.stringify(x)).join("; ") : JSON.stringify(d)) || r.statusText);
+  }
+  return body;
+};
+
+const NANO_SVG = `<svg width="34" height="52" viewBox="0 0 34 52" aria-hidden="true"><rect x="1" y="1" width="32" height="50" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><rect x="5" y="5" width="24" height="36" rx="2" fill="currentColor" opacity=".15"/><circle cx="17" cy="46" r="2.2" fill="currentColor"/></svg>`;
+
+let libVersion = -1, library = [], sortK = "artist", sortDir = 1;
+
+async function refreshStatus() {
+  let s;
+  try { s = await api("/api/status"); } catch { return; }
+  // Downtify
+  const dt = s.downtify, pill = $("#dtPill");
+  pill.className = "pill " + (dt.status === "running" ? "ok" : dt.status === "starting" ? "warn" : "bad");
+  pill.textContent = "Downtify " + dt.status;
+  pill.title = dt.error || "";
+  // iPods
+  const box = $("#ipods");
+  if (!s.ipods.length) box.innerHTML = `<div class="empty">Plug in your iPod. It syncs automatically.</div>`;
+  else box.innerHTML = s.ipods.map(i => `
+    <div class="ipod" style="margin-bottom:10px">
+      ${NANO_SVG}
+      <div style="flex:1;min-width:0">
+        <div class="name">${esc(i.name)}</div>
+        <div class="small muted">${esc(i.model)} · ${esc(i.drive)}</div>
+        <div class="bar"><div style="width:${i.total_bytes ? (100 - i.free_bytes / i.total_bytes * 100).toFixed(1) : 0}%"></div></div>
+        <div class="small muted">${gb(i.free_bytes)} free of ${gb(i.total_bytes)}</div>
+        ${i.kind === "nano7" && !i.guid_ok ? `<div class="err">FireWire GUID not found — set it in Settings.</div>` : ""}
+        <div class="row" style="margin-top:8px">
+          <button class="primary" data-sync="${i.drive[0]}" ${s.sync.running ? "disabled" : ""}>Sync now</button>
+          <button data-eject="${i.drive[0]}" ${s.sync.running ? "disabled" : ""}>Eject</button>
+        </div>
+      </div>
+    </div>`).join("");
+  // Sync progress
+  const p = s.sync;
+  $("#syncBox").hidden = !p.running;
+  if (p.running) {
+    $("#syncBar").style.width = (p.total ? p.done / p.total * 100 : 5) + "%";
+    $("#syncText").textContent = `${p.phase}${p.total ? ` (${p.done}/${p.total})` : ""}${p.current ? " · " + p.current : ""}`;
+  }
+  const r = p.last_result;
+  $("#lastSync").innerHTML = r && !p.running
+    ? `Last sync (${esc(r.device)}): ${r.pushed} songs${r.videos ? ` + ${r.videos} videos` : ""} added to iPod, ${r.pulled} copied from iPod` +
+      (r.playlists && (r.playlists.to_ipod || r.playlists.from_ipod || r.playlists.deleted)
+        ? ` · playlists: ${r.playlists.to_ipod} to iPod, ${r.playlists.from_ipod} from iPod${r.playlists.deleted ? `, ${r.playlists.deleted} deleted` : ""}` : "") +
+      (r.errors.length ? `<div class="err">${r.errors.slice(0, 4).map(esc).join("<br>")}</div>` : "")
+    : "";
+  // Log
+  const log = $("#log"), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 20;
+  log.innerHTML = s.events.map(e => `<div class="${e.level}">${new Date(e.t * 1000).toLocaleTimeString()}  ${esc(e.msg)}</div>`).join("");
+  if (atBottom) log.scrollTop = log.scrollHeight;
+  // Library changed?
+  if (s.library.version !== libVersion) { libVersion = s.library.version; loadLibrary(); loadPlaylists(); }
+}
+
+async function refreshQueue() {
+  let q = [];
+  try { q = await api("/api/queue"); } catch {}
+  const active = q.filter(j => j.status !== "done").slice(0, 12);
+  const done = q.filter(j => j.status === "done").length;
+  $("#queue").innerHTML = active.map(j => `
+    <div class="q">
+      ${j.cover ? `<img src="${esc(j.cover)}" alt="">` : `<img alt="">`}
+      <div class="t"><div>${esc(j.title)}</div><div class="small muted">${esc(j.artist)}</div></div>
+      <div class="small ${j.status === "error" ? "err" : "muted"}" title="${esc(j.message)}">
+        ${j.status === "downloading" ? Math.round(j.progress) + "%" : esc(j.status)}</div>
+    </div>`).join("") + (done ? `<div class="small muted" style="padding-top:6px">${done} finished</div>` : "");
+}
+
+async function loadLibrary() {
+  [library, videos, books] = await Promise.all([api("/api/library"), api("/api/videos"), api("/api/audiobooks")]);
+  library.forEach((t, i) => t._i = i);
+  videos.forEach((v, i) => v._i = i);
+  renderLibrary();
+}
+
+// ---------------------------------------------------------------- videos
+let videos = [], libTab = "songs";
+const KIND = { 2: "Movie", 32: "Music video", 64: "TV show" };
+const dur = ms => { const s = Math.round((ms || 0) / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${m}:${String(s % 60).padStart(2, "0")}`; };
+const mb = b => b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
+const vtitle = v => v.kind === 64 ? `${v.show} · S${String(v.season).padStart(2, "0")}E${String(v.episode).padStart(2, "0")} ${v.title}` : v.title;
+
+function renderVideos() {
+  const q = $("#search").value.trim().toLowerCase();
+  const rows = videos.filter(v => !q || `${v.title} ${v.show} ${v.artist}`.toLowerCase().includes(q));
+  $("#libCount").textContent = `${videos.length} videos`;
+  $("#vlib").innerHTML = rows.map(v => `
+    <tr data-v="${v._i}">
+      <td class="art">${v.has_cover ? `<img class="vposter" loading="lazy" src="/api/video/cover?path=${encodeURIComponent(v.path)}" alt="">` : `<span></span>`}</td>
+      <td>${esc(vtitle(v))}${v.artist && v.kind === 32 ? `<div class="small muted">${esc(v.artist)}</div>` : ""}</td>
+      <td>${KIND[v.kind] || "Video"}</td><td class="hide-sm">${dur(v.duration_ms)}</td><td class="hide-sm">${mb(v.size)}</td>
+      <td class="tags hide-sm">${ipodTag(v)}</td>
+    </tr>`).join("") || `<tr><td colspan="6" class="empty">No videos yet. Paste a YouTube link or browse Jellyfin on the left.</td></tr>`;
+}
+
+// ---------------------------------------------------------------- remove from / put back on the iPod
+const ipodTag = x => x.removed
+  ? `<span class="rm" title="${x.on_ipods.length ? "Will be removed from the iPod at the next sync" : "Kept off the iPod"}">${x.on_ipods.length ? "removing" : "off iPod"}</span>`
+  : `<span class="${x.on_ipods.length ? "on" : ""}" title="On iPod">iPod</span>`;
+const ipodBtn = x => x.removed
+  ? `<button data-ipodback="${esc(x.path)}">Put back on iPod</button>`
+  : `<button class="danger" data-ipodrm="${esc(x.path)}">Remove from iPod</button>`;
+
+async function removeFromIpod(paths) {
+  const n = paths.length;
+  if (!n || !confirm(`Remove ${n === 1 ? "this item" : n + " items"} from the iPod?\n\n` +
+      "It's deleted from the iPod at the next sync and won't be sent there again. " +
+      "The copy in your PodBridge library stays, and you can put it back later.")) return false;
+  await api("/api/ipod/remove", { method: "POST", body: JSON.stringify({ paths }) });
+  await loadLibrary();
+  return true;
+}
+
+async function putBackOnIpod(paths) {
+  await api("/api/ipod/restore", { method: "POST", body: JSON.stringify({ paths }) });
+  await loadLibrary();
+}
+
+// ---------------------------------------------------------------- NanoApps
+let appData = { apps: [], ipods: [], categories: [] }, store = [], storeCat = "", storeSeq = 0;
+const appIcon = a => a.has_icon ? `<img src="/api/apps/${encodeURIComponent(a.id)}/icon" alt="">` : `<span class="noicon">▢</span>`;
+const storeIcon = s => s.iconUrl ? `<img loading="lazy" src="/api/napps/icon?u=${encodeURIComponent(s.iconUrl)}" alt="">` : `<span class="noicon">▢</span>`;
+
+async function loadApps(withStore = true) {
+  try { appData = await api("/api/apps"); } catch (e) { $("#appMine").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  renderApps();
+  if (withStore && !store.length) loadStore();
+}
+
+function appStatus(a) {
+  if (a.removed) return a.on_ipods.length ? `<span class="rm">removing at next sync</span>` : `<span class="muted">kept off iPod</span>`;
+  if (a.outdated_on.length) return `<span class="muted">update goes on at next sync</span>`;
+  if (a.on_ipods.length) return `<span class="on">on ${esc(a.on_ipods.join(", "))}</span>`;
+  return `<span class="muted">goes on at next sync</span>`;
+}
+
+function renderApps() {
+  const ips = appData.ipods;
+  $("#libCount").textContent = `${appData.apps.length} app${appData.apps.length === 1 ? "" : "s"}`;
+  $("#appNote").innerHTML = !ips.length
+    ? `Apps run on an iPod nano 7G with <a href="${appData.guide}" target="_blank" rel="noopener">NanoApps</a> installed. Plug it in to install the apps below.`
+    : ips.map(i => i.nanoapps
+        ? `<b>${esc(i.name)}</b>: NanoApps is installed${i.bundles.length ? ` · ${i.bundles.length} app${i.bundles.length === 1 ? "" : "s"} in /Apps` : ""}.`
+        : `<b>${esc(i.name)}</b> doesn't have NanoApps yet, so apps wait until it does. NanoApps is a custom firmware you install yourself
+           with iTunes or Apple Devices (Shift-click <i>Check for Update</i> and pick the NanoApps IPSW), plus four folders copied to the iPod:
+           <a href="${appData.guide}" target="_blank" rel="noopener">setup guide</a>.`).join("<br>");
+  $("#appNote").classList.toggle("warn", ips.some(i => !i.nanoapps));
+  $("#appMine").innerHTML = appData.apps.map(a => `
+    <div class="approw">
+      <div class="appicon">${appIcon(a)}</div>
+      <div class="appmain">
+        <div><b>${esc(a.name)}</b> <span class="small muted">${a.version ? "v" + esc(a.version) : ""} · ${a.source === "file" ? "from " + esc(a.filename || "a file") : "napps.store"}${a.category ? " · " + esc(a.category) : ""}</span></div>
+        <div class="small tags">${appStatus(a)} <span class="muted" title="Where its files go on the iPod">${a.plan.map(p => "/" + esc(p[1])).join(", ")}</span></div>
+      </div>
+      <div class="appbtns">
+        ${a.removed ? `<button data-appback="${esc(a.path)}">Put back on iPod</button>` : `<button data-apprm="${esc(a.path)}">Remove from iPod</button>`}
+        <button class="danger" data-appdel="${esc(a.id)}" data-name="${esc(a.name)}" title="Delete from PodBridge and from every iPod">Delete</button>
+      </div>
+    </div>`).join("") || `<div class="empty small">No apps yet. Install one from napps.store below, or from a ZIP / RAR file.</div>`;
+}
+
+async function loadStore() {
+  const seq = ++storeSeq, q = $("#storeQ").value.trim();
+  $("#storeCats").innerHTML = ["", ...appData.categories].map(c =>
+    `<button data-storecat="${esc(c)}" class="${c === storeCat ? "on" : ""}">${c || "All"}</button>`).join("");
+  $("#storeGrid").innerHTML = `<div class="muted small">Loading napps.store…</div>`;
+  try {
+    const p = new URLSearchParams({ tab: q ? "recent" : "downloads" });
+    if (q) p.set("q", q);
+    if (storeCat) p.set("category", storeCat);
+    const items = await api(`/api/napps/store?${p}`);
+    if (seq !== storeSeq) return;
+    store = items;
+    renderStore();
+  } catch (e) { if (seq === storeSeq) $("#storeGrid").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+function storeBtn(s) {
+  return s.update ? `<button class="primary" data-napps="${esc(s.slug)}">Update</button>`
+    : s.in_library ? `<button disabled>Installed</button>`
+    : `<button class="primary" data-napps="${esc(s.slug)}">Install</button>`;
+}
+
+function renderStore() {
+  $("#storeGrid").innerHTML = store.map((s, i) => `
+    <div class="storeapp" data-storeapp="${i}">
+      <div class="appicon">${storeIcon(s)}</div>
+      <div class="nm" title="${esc(s.name)}">${esc(s.name)}</div>
+      <div class="small muted">${esc(s.category || "")} · ${Number(s.downloads || 0).toLocaleString()} ↓</div>
+      ${storeBtn(s)}
+    </div>`).join("") || `<div class="empty small">Nothing found on napps.store.</div>`;
+}
+
+function showStoreApp(s) {
+  const dlg = $("#appDlg");
+  dlg.innerHTML = `<div style="padding:18px;max-width:520px">
+    <div class="row" style="gap:12px;align-items:center">
+      <div class="appicon big">${storeIcon(s)}</div>
+      <div><h3 style="margin:0">${esc(s.name)}</h3>
+        <div class="small muted">${esc(s.category || "")} · v${esc(s.version || "?")} · by ${esc(s.author || "?")} · ${Number(s.downloads || 0).toLocaleString()} downloads</div></div>
+    </div>
+    ${s.tagline ? `<p><b>${esc(s.tagline)}</b></p>` : ""}
+    <div class="appdesc">${esc(s.description || "")}</div>
+    <p class="small muted">Apps on napps.store are made by the community and aren't checked by PodBridge. Apps run on an iPod nano 7G with NanoApps.</p>
+    <div class="row"><a class="small" href="https://napps.store/app/${encodeURIComponent(s.slug)}" target="_blank" rel="noopener">Open on napps.store ↗</a>
+      <span style="flex:1"></span>${storeBtn(s)}<button onclick="this.closest('dialog').close()">Close</button></div>
+  </div>`;
+  dlg.showModal();
+}
+
+async function installFromStore(slug, btn) {
+  const label = btn ? btn.textContent : "";
+  document.querySelectorAll(`[data-napps="${CSS.escape(slug)}"]`).forEach(b => { b.disabled = true; b.textContent = "Getting…"; });
+  try {
+    const r = await api(`/api/napps/install/${encodeURIComponent(slug)}`, { method: "POST" });
+    $("#appMsg").innerHTML = `Added <b>${esc(r.name)}</b>. ${appData.ipods.some(i => i.nanoapps) ? "Installing on your iPod now…" : "It goes on your iPod at the next sync."}`;
+    const dlg = $("#appDlg"); if (dlg.open) dlg.close();
+    store.forEach(s => { if (s.slug === slug) { s.in_library = true; s.update = false; } });
+    renderStore();
+    await loadApps(false);
+  } catch (e) {
+    $("#appMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    document.querySelectorAll(`[data-napps="${CSS.escape(slug)}"]`).forEach(b => { b.disabled = false; b.textContent = label || "Install"; });
+  }
+}
+
+async function installFromFile(file) {
+  $("#appMsg").textContent = `Adding ${file.name}…`;
+  try {
+    const r = await new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open("POST", `/api/apps/upload?filename=${encodeURIComponent(file.name)}`);
+      x.upload.onprogress = e => e.lengthComputable && ($("#appMsg").textContent = `Uploading ${file.name}… ${Math.round(e.loaded / e.total * 100)}%`);
+      x.onload = () => { if (x.status < 300) return resolve(JSON.parse(x.responseText)); let m = x.statusText; try { m = JSON.parse(x.responseText).detail || m; } catch {} reject(new Error(m)); };
+      x.onerror = () => reject(new Error("upload failed"));
+      x.send(file);
+    });
+    $("#appMsg").innerHTML = `Added <b>${esc(r.name)}</b> (${r.plan.map(p => "/" + esc(p[1])).join(", ")}).`;
+    await loadApps(false);
+  } catch (e) { $("#appMsg").innerHTML = `<span class="err">${esc(file.name)}: ${esc(e.message)}</span>`; }
+}
+
+// ---------------------------------------------------------------- audiobooks
+let books = [];
+function renderBooks() {
+  const q = $("#search").value.trim().toLowerCase();
+  const rows = books.filter(b => !q || `${b.title} ${b.author}`.toLowerCase().includes(q));
+  $("#libCount").textContent = `${books.length} audiobook${books.length === 1 ? "" : "s"}`;
+  $("#blib").innerHTML = rows.map(b => `
+    <tr>
+      <td class="art">${b.has_cover ? `<img loading="lazy" src="/api/audiobook/cover?path=${encodeURIComponent(b.path)}" alt="">` : `<span></span>`}</td>
+      <td>${esc(b.title)}</td><td>${esc(b.author || "—")}</td>
+      <td class="hide-sm">${dur(b.duration_ms)}</td><td class="hide-sm">${mb(b.size)}</td>
+      <td class="tags hide-sm">${ipodTag(b)}</td>
+      <td class="right">${ipodBtn(b).replace("Remove from iPod", "Remove").replace("Put back on iPod", "Put back")}</td>
+    </tr>`).join("") || `<tr><td colspan="6" class="empty">No audiobooks yet. Upload a file above; it goes to your iPod on the next sync, under Music → Audiobooks.</td></tr>`;
+}
+
+function uploadBook(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `/api/audiobooks/upload?filename=${encodeURIComponent(file.name)}`);
+    x.upload.onprogress = e => e.lengthComputable && onProgress(e.loaded / e.total);
+    x.onload = () => {
+      if (x.status < 300) return resolve(JSON.parse(x.responseText));
+      let m = x.statusText;
+      try { m = JSON.parse(x.responseText).detail || m; } catch {}
+      reject(new Error(m));
+    };
+    x.onerror = () => reject(new Error("upload failed"));
+    x.send(file);
+  });
+}
+
+async function uploadBooks(files) {
+  files = [...files];
+  let ok = 0;
+  const errs = [];
+  for (const [i, f] of files.entries()) {
+    try {
+      await uploadBook(f, p => $("#bookMsg").textContent =
+        `Uploading ${f.name}${files.length > 1 ? ` (${i + 1} of ${files.length})` : ""}… ${Math.round(p * 100)}%`);
+      ok++;
+    } catch (e) { errs.push(`${f.name}: ${e.message}`); }
+  }
+  $("#bookMsg").innerHTML = (ok ? `Added ${ok} audiobook${ok === 1 ? "" : "s"}. ` : "") +
+    errs.map(e => `<div class="err">${esc(e)}</div>`).join("");
+  await loadLibrary();
+}
+
+function showVideo(v) {
+  const dlg = $("#videoDlg");
+  dlg.innerHTML = `<div style="padding:18px">
+    <video controls preload="metadata" src="/api/video/file?path=${encodeURIComponent(v.path)}"></video>
+    <h3 style="margin:10px 0 2px">${esc(vtitle(v))}</h3>
+    <div class="kv">
+      <div>Type</div><div>${KIND[v.kind] || "Video"}</div>
+      ${v.artist ? `<div>Artist</div><div>${esc(v.artist)}</div>` : ""}
+      <div>Year</div><div>${v.year || "—"}</div>
+      <div>Length</div><div>${dur(v.duration_ms)} · ${mb(v.size)}</div>
+      <div>Source</div><div>${esc(v.source || "—")}</div>
+      <div>File</div><div class="small" style="word-break:break-all">${esc(v.path)}</div>
+    </div>
+    <div class="row" style="justify-content:flex-end">${ipodBtn(v)}<span style="flex:1"></span><button onclick="this.closest('dialog').close()">Close</button></div>
+  </div>`;
+  dlg.addEventListener("close", () => { const el = dlg.querySelector("video"); if (el) el.pause(); }, { once: true });
+  dlg.showModal();
+}
+
+async function refreshVideoJobs() {
+  let jobs = [];
+  try { jobs = await api("/api/video/jobs"); } catch { return; }
+  const active = jobs.filter(j => ["queued", "downloading", "converting"].includes(j.status));
+  const recent = jobs.filter(j => !["queued", "downloading", "converting"].includes(j.status)).slice(0, 5);
+  const label = j => j.status === "downloading" ? `Downloading ${Math.round(j.progress * 100)}%`
+    : j.status === "converting" ? `Converting ${Math.round(j.progress * 100)}%` : j.status;
+  $("#vjobs").innerHTML = [...active, ...recent].map(j => `
+    <div class="vq">
+      <div class="top">
+        <div class="t" title="${esc(j.label)}">${esc(j.label)}</div>
+        <span class="small ${j.status === "error" ? "err" : "muted"}" style="margin:0" title="${esc(j.error)}">${esc(label(j))}</span>
+        ${active.includes(j) ? `<button class="linkbtn" data-vcancel="${j.id}" title="Cancel">✕</button>` : ""}
+      </div>
+      ${active.includes(j) && j.status !== "queued" ? `<div class="bar"><div style="width:${(j.progress * 100).toFixed(1)}%"></div></div>` : ""}
+      ${j.status === "error" ? `<div class="err" style="margin-top:2px">${esc(j.error)}</div>` : ""}
+      ${j.status === "skipped" ? `<div class="small muted">${esc(j.error)}</div>` : ""}
+    </div>`).join("") + (recent.length ? `<button class="linkbtn" id="vClear" style="margin-top:4px">Clear finished</button>` : "");
+}
+
+// ---------------------------------------------------------------- Jellyfin browser
+let jfStack = [];
+const poster = (id, ok) => ok ? `<img class="poster" loading="lazy" src="/api/jellyfin/image/${encodeURIComponent(id)}" alt="">` : `<div class="poster"></div>`;
+
+async function jfOpen(q, types, start = 0) {
+  const dlg = $("#jfDlg");
+  if (!dlg.open) dlg.showModal();
+  $("#jfTitle").textContent = q ? `Jellyfin: “${q}”` : "Jellyfin";
+  $("#jfBack").hidden = true;
+  $("#jfBody").innerHTML = `<div class="muted">Loading…</div>`;
+  try {
+    const r = await api(`/api/jellyfin/search?q=${encodeURIComponent(q)}&types=${encodeURIComponent(types)}&start=${start}`);
+    jfStack = [() => jfOpen(q, types, start)];
+    $("#jfBody").innerHTML = (r.items.length ? `<div class="jfgrid">${r.items.map(it => `
+      <div class="jfitem">
+        ${poster(it.id, it.has_image)}
+        <div class="nm" title="${esc(it.name)}">${esc(it.name)}</div>
+        <div class="muted">${it.year || ""} ${it.type === "Series" ? "· TV show" : it.runtime_s ? "· " + dur(it.runtime_s * 1000) : ""}</div>
+        ${it.type === "Series"
+          ? `<button data-jfshow="${esc(it.id)}" data-name="${esc(it.name)}">Episodes</button>`
+          : it.in_library ? `<button disabled>In library</button>`
+          : `<button class="primary" data-jfadd="${esc(it.id)}">Add</button>`}
+      </div>`).join("")}</div>` : `<div class="empty">Nothing found.</div>`) +
+      `<div class="row small muted" style="margin-top:10px;justify-content:space-between">
+        <span>${r.total} result${r.total === 1 ? "" : "s"}</span>
+        <span>${start > 0 ? `<button data-jfpage="${Math.max(start - 60, 0)}">Previous</button>` : ""}
+        ${start + 60 < r.total ? `<button data-jfpage="${start + 60}">Next</button>` : ""}</span></div>`;
+    $("#jfBody").dataset.q = q; $("#jfBody").dataset.types = types;
+  } catch (err) { $("#jfBody").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+
+async function jfShow(id, name) {
+  $("#jfTitle").textContent = name;
+  $("#jfBack").hidden = false;
+  $("#jfBody").innerHTML = `<div class="muted">Loading episodes…</div>`;
+  try {
+    const eps = await api(`/api/jellyfin/episodes/${encodeURIComponent(id)}`);
+    const seasons = [...new Set(eps.map(e => e.season))];
+    $("#jfBody").innerHTML = `
+      <div class="row small" style="margin-bottom:8px;flex-wrap:wrap">
+        <button type="button" data-jfsel="all">Select all new</button>
+        ${seasons.map(s => `<button type="button" data-jfsel="${s}">Season ${s}</button>`).join("")}
+        <button type="button" data-jfsel="none">None</button>
+        <span style="flex:1"></span>
+        <button class="primary" id="jfAddEps">Add selected</button>
+      </div>
+      <div class="eps">${eps.map(e => `
+        <label class="chk"><input type="checkbox" value="${esc(e.id)}" data-season="${e.season}" ${e.in_library ? "disabled" : ""}>
+          <span style="flex:1">S${String(e.season).padStart(2, "0")}E${String(e.episode).padStart(2, "0")} · ${esc(e.name)}</span>
+          <span class="small muted">${e.in_library ? "in library" : dur(e.runtime_s * 1000)}</span></label>`).join("")}</div>`;
+  } catch (err) { $("#jfBody").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+
+async function jfAdd(ids, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const jobs = await api("/api/video/jellyfin", { method: "POST", body: JSON.stringify({ ids }) });
+    const n = jobs.filter(j => j.status === "queued").length;
+    $("#vMsg").textContent = `Queued ${n} video${n === 1 ? "" : "s"} from Jellyfin` +
+      (jobs.length > n ? ` · ${jobs.length - n} already in library` : "");
+    if (btn) btn.textContent = "Queued";
+  } catch (err) { alert(err.message); if (btn) btn.disabled = false; }
+  refreshVideoJobs();
+}
+
+let shownSongs = [];
+function renderLibrary() {
+  $("#songsPane").hidden = libTab !== "songs";
+  $("#videosPane").hidden = libTab !== "videos";
+  $("#booksPane").hidden = libTab !== "books";
+  $("#appsPane").hidden = libTab !== "apps";
+  $("#plPane").hidden = libTab !== "playlists";
+  $("#search").hidden = libTab === "playlists" || libTab === "apps";
+  $("#fillBtn").hidden = libTab !== "songs";
+  renderSelBar();
+  if (libTab === "videos") return renderVideos();
+  if (libTab === "books") return renderBooks();
+  if (libTab === "apps") return loadApps();
+  if (libTab === "playlists") return renderPlaylists();
+  const q = $("#search").value.trim().toLowerCase();
+  let rows = library.filter(t => !q || `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q));
+  rows.sort((a, b) => {
+    const x = a[sortK] ?? "", y = b[sortK] ?? "";
+    return (typeof x === "number" ? x - y : String(x).localeCompare(String(y), undefined, { sensitivity: "base" })) * sortDir;
+  });
+  $("#libCount").textContent = `${library.length} songs`;
+  const shown = shownSongs = rows.slice(0, 1500);
+  $("#selAll").checked = shown.length > 0 && shown.every(t => selected.has(t.path));
+  $("#lib").innerHTML = shown.map(t => `
+    <tr data-i="${t._i}" class="${selected.has(t.path) ? "picked" : ""}">
+      <td class="sel"><input type="checkbox" data-pick="${t._i}" ${selected.has(t.path) ? "checked" : ""}></td>
+      <td class="art">${t.has_cover ? `<img loading="lazy" src="/api/cover?path=${encodeURIComponent(t.path)}" alt="">` : `<span></span>`}</td>
+      <td>${esc(t.title)}</td><td>${esc(t.artist)}</td>
+      <td class="hide-sm">${esc(t.album)}</td><td class="hide-sm">${t.year || ""}</td>
+      <td class="tags hide-sm"><span class="${t.has_cover ? "on" : ""}" title="Cover art">art</span><span class="${t.has_lyrics ? "on" : ""}" title="Lyrics">lyrics</span>${ipodTag(t)}</td>
+    </tr>`).join("") || `<tr><td colspan="7" class="empty">No songs yet. Paste a link on the left, or plug in your iPod to copy its music here.</td></tr>`;
+}
+
+// ---------------------------------------------------------------- selection
+const selected = new Set();
+function renderSelBar() {
+  const n = selected.size;
+  $("#selBar").hidden = !n || libTab !== "songs";
+  $("#selN").textContent = `${n} selected`;
+  const picked = library.filter(t => selected.has(t.path));
+  $("#selRm").hidden = !picked.some(t => !t.removed);
+  $("#selBack").hidden = !picked.some(t => t.removed);
+  $("#selPl").innerHTML = playlists.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("") +
+    `<option value="new">New playlist…</option>`;
+  if (lastPl && playlists.some(p => p.id === lastPl)) $("#selPl").value = lastPl;
+}
+
+async function addToPlaylist(plId, paths) {
+  if (plId === "new") {
+    const name = prompt("Name for the new playlist:");
+    if (!name || !name.trim()) return null;
+    const p = await api("/api/playlists", { method: "POST", body: JSON.stringify({ name: name.trim(), items: paths }) });
+    lastPl = p.id;
+    await loadPlaylists();
+    return `Created “${p.name}” with ${p.items.length} song${p.items.length === 1 ? "" : "s"}`;
+  }
+  const r = await api(`/api/playlists/${plId}/add`, { method: "POST", body: JSON.stringify({ items: paths }) });
+  lastPl = +plId;
+  await loadPlaylists();
+  return `Added ${r.added} to “${r.name}”` + (r.skipped ? ` (${r.skipped} already in it)` : "");
+}
+
+// ---------------------------------------------------------------- playlists
+let playlists = [], curPl = null, lastPl = null, plData = null;
+async function loadPlaylists() {
+  try { playlists = await api("/api/playlists"); } catch { return; }
+  if (curPl && !playlists.some(p => p.id === curPl)) curPl = null;
+  if (!curPl && playlists.length) curPl = playlists[0].id;
+  if (libTab === "playlists") renderPlaylists(); else renderSelBar();
+}
+
+async function renderPlaylists() {
+  $("#libCount").textContent = `${playlists.length} playlist${playlists.length === 1 ? "" : "s"}`;
+  $("#plList").innerHTML = playlists.map(p => `
+    <button data-pl="${p.id}" class="${p.id === curPl ? "on" : ""}"><span class="n">${esc(p.name)}</span><span class="small muted">${p.count}</span></button>`).join("")
+    || `<div class="empty small">No playlists yet.</div>`;
+  if (!curPl) {
+    $("#plDetail").innerHTML = `<div class="empty">Create a playlist, then add songs from the Songs tab (tick them, then “Add to playlist”).
+      Playlists on your iPod are copied here at the next sync, and changes go both ways.</div>`;
+    return;
+  }
+  try { plData = await api(`/api/playlists/${curPl}`); } catch (err) { $("#plDetail").innerHTML = `<div class="err">${esc(err.message)}</div>`; return; }
+  const p = plData;
+  $("#plDetail").innerHTML = `
+    <div class="plhead">
+      <h3 title="${esc(p.name)}">${esc(p.name)}</h3>
+      <span class="small muted">${p.items.length} item${p.items.length === 1 ? "" : "s"} · ${dur(p.duration_ms)}</span>
+      <button id="plRename">Rename</button>
+      <button id="plDelete" class="danger">Delete</button>
+    </div>
+    <div class="tablewrap" style="max-height:calc(100vh - 250px)">
+      <table><tbody id="plItems">${p.items.map((t, i) => `
+        <tr draggable="true" data-pli="${i}" class="${t.missing ? "missing" : ""}">
+          <td class="grip" title="Drag to reorder">⠿</td>
+          <td class="art">${t.has_cover && !t.missing ? `<img ${t.video ? 'class="vposter" ' : ""}loading="lazy" src="${t.video ? "/api/video/cover" : "/api/cover"}?path=${encodeURIComponent(t.path)}" alt="">` : `<span></span>`}</td>
+          <td>${esc(t.title)}${t.missing ? ` <span class="small muted">(file missing)</span>` : ""}<div class="small muted">${esc(t.artist)}</div></td>
+          <td class="alb muted" title="${esc(t.album)}">${esc(t.album)}</td>
+          <td class="hide-sm muted">${t.duration_ms ? dur(t.duration_ms) : ""}</td>
+          <td class="acts">
+            <button data-plmove="${i}" data-d="-1" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
+            <button data-plmove="${i}" data-d="1" title="Move down" ${i === p.items.length - 1 ? "disabled" : ""}>↓</button>
+            <button data-plrm="${i}" title="Remove from playlist">✕</button>
+          </td>
+        </tr>`).join("") || `<tr><td class="empty">Empty. Tick songs in the Songs tab and choose “Add to playlist”.</td></tr>`}
+      </tbody></table>
+    </div>`;
+}
+
+async function savePlItems(items) {
+  plData = await api(`/api/playlists/${curPl}`, { method: "PUT", body: JSON.stringify({ items }) });
+  await loadPlaylists();
+}
+
+// drag-and-drop reorder
+let dragFrom = null;
+document.addEventListener("dragstart", e => { const tr = e.target.closest("#plItems tr[data-pli]"); if (tr) { dragFrom = +tr.dataset.pli; e.dataTransfer.effectAllowed = "move"; } });
+document.addEventListener("dragover", e => {
+  const tr = e.target.closest("#plItems tr[data-pli]");
+  if (tr && dragFrom !== null) { e.preventDefault(); document.querySelectorAll("#plItems tr.dragover").forEach(x => x.classList.remove("dragover")); tr.classList.add("dragover"); }
+});
+document.addEventListener("drop", async e => {
+  const tr = e.target.closest("#plItems tr[data-pli]");
+  if (!tr || dragFrom === null) return;
+  e.preventDefault();
+  const to = +tr.dataset.pli, items = plData.items.map(t => t.path);
+  const [m] = items.splice(dragFrom, 1);
+  items.splice(to, 0, m);
+  dragFrom = null;
+  await savePlItems(items);
+});
+document.addEventListener("dragend", () => { dragFrom = null; document.querySelectorAll("#plItems tr.dragover").forEach(x => x.classList.remove("dragover")); });
+
+// NanoApps: file picker + store search
+$("#appFile").onchange = e => { if (e.target.files.length) installFromFile(e.target.files[0]); e.target.value = ""; };
+let storeT;
+$("#storeQ").addEventListener("input", () => { clearTimeout(storeT); storeT = setTimeout(loadStore, 400); });
+
+// audiobook upload: button + drop onto the Audiobooks tab
+$("#bookUp").onclick = () => $("#bookFile").click();
+$("#bookFile").onchange = e => { if (e.target.files.length) uploadBooks(e.target.files); e.target.value = ""; };
+$("#booksPane").addEventListener("dragover", e => {
+  if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); $("#bookDrop").classList.add("over"); }
+});
+$("#booksPane").addEventListener("dragleave", e => { if (!$("#booksPane").contains(e.relatedTarget)) $("#bookDrop").classList.remove("over"); });
+$("#booksPane").addEventListener("drop", e => {
+  e.preventDefault();
+  $("#bookDrop").classList.remove("over");
+  if (e.dataTransfer.files.length) uploadBooks(e.dataTransfer.files);
+});
+
+// ---------------------------------------------------------------- metadata check + review slideshow
+let rv = { status: null, items: [], idx: 0, lastPending: -1 };
+const FIELD = { artist: "Artist", album: "Album", albumartist: "Album artist", year: "Year", genre: "Genre",
+  track: "Track", track_total: "Tracks on album", disc: "Disc", disc_total: "Discs", title: "Title" };
+
+async function refreshFill() {
+  let f;
+  try { f = await api("/api/review"); } catch { return; }
+  rv.status = f;
+  $("#fillBtn").disabled = f.running || !f.unchecked;
+  $("#fillBtn").textContent = f.running ? "Checking…" : `Check metadata${f.unchecked ? ` (${f.unchecked})` : ""}`;
+  $("#fillBtn").title = f.unchecked
+    ? `${f.unchecked} song(s) haven't been checked yet: look for missing cover art, year or lyrics and wrong album or artist names`
+    : "Every song has been checked. Tick songs and choose “Check metadata” to check them again.";
+  $("#revBtn").hidden = !f.pending;
+  $("#revBtn").textContent = `Review ${f.pending} change${f.pending === 1 ? "" : "s"}`;
+  $("#fillBar").hidden = !f.running;
+  $("#fillStop").hidden = !f.running;
+  if (f.running) {
+    $("#fillProg").style.width = (f.total ? f.done / f.total * 100 : 0) + "%";
+    $("#fillText").textContent = `Checking ${f.done}/${f.total}${f.current ? " · " + f.current : ""} · ${f.pending} to review`;
+  }
+  if ($("#revDlg").open) {
+    $("#revScan").textContent = f.running ? `still checking: ${f.done}/${f.total}` : "";
+    if (f.pending !== rv.lastPending) loadReview(false);
+  }
+}
+
+async function startCheck(paths) {
+  try {
+    const f = await api("/api/review/check", { method: "POST", body: JSON.stringify(paths ? { items: paths } : {}) });
+    if (!f.total && !f.pending) { alert("Nothing to check."); return; }
+    rv.status = f;
+    await loadReview(true);
+  } catch (err) { alert(err.message); }
+  refreshFill();
+}
+
+async function loadReview(open = true) {
+  const keep = rv.items[rv.idx] && rv.items[rv.idx].id;
+  rv.items = await api("/api/review/items");
+  rv.lastPending = rv.items.length;
+  const at = rv.items.findIndex(i => i.id === keep);
+  rv.idx = at >= 0 ? at : Math.min(rv.idx, Math.max(rv.items.length - 1, 0));
+  if (open && !$("#revDlg").open) $("#revDlg").showModal();
+  renderReview();
+}
+
+function renderReview() {
+  const n = rv.items.length, it = rv.items[rv.idx], st = rv.status || {};
+  $("#revTitle").textContent = n ? `Review metadata · ${rv.idx + 1} of ${n}` : "Review metadata";
+  if (!it) {
+    $("#revBody").innerHTML = `<div class="empty" style="padding:24px 0;text-align:center">
+      ${st.running ? "Nothing to review yet. Suggestions show up here as songs are checked…" : "All done. Nothing left to review."}
+      ${st.applied || st.kept ? `<div class="small" style="margin-top:6px">${st.applied} changed · ${st.kept} kept as they were</div>` : ""}</div>`;
+    return;
+  }
+  const c = it.current, cov = `/api/cover?path=${encodeURIComponent(it.path)}`;
+  const NUM = ["track", "track_total", "disc", "disc_total"];
+  const rows = Object.entries(it.changes).filter(([k]) => !NUM.includes(k)).map(([k, v]) => `
+    <tr><td class="c"><input type="checkbox" data-rvf="${k}" checked></td><td class="f">${FIELD[k] || k}</td>
+      <td class="o ${v.old ? "" : "empty"}">${v.old ? esc(v.old) : "empty"}</td><td class="n">${esc(v.new)}</td></tr>`);
+  const nums = NUM.filter(k => it.changes[k]);
+  if (nums.length) {
+    const val = (k, side) => it.changes[k] ? it.changes[k][side] : c[k];
+    const fmt = side => {
+      const t = val("track", side), tt = val("track_total", side), d = val("disc", side), dt = val("disc_total", side);
+      return t ? `${t}${tt ? " of " + tt : ""}${d && dt > 1 ? `, disc ${d} of ${dt}` : ""}` : "";
+    };
+    const o = fmt("old"), nw = fmt("new");
+    rows.push(`<tr><td class="c"><input type="checkbox" data-rvf="${nums.join(",")}" checked></td><td class="f">Track number</td>
+      <td class="o ${o ? "" : "empty"}">${o || "empty"}</td><td class="n">${nw || "disc numbers"}</td></tr>`);
+  }
+  if (it.cover) rows.push(`<tr><td class="c"><input type="checkbox" data-rvf="cover" checked></td><td class="f">Cover art</td>
+      <td class="o ${c.has_cover ? "" : "empty"}">${c.has_cover ? "current picture" : "none"}</td><td class="n">new picture (right)</td></tr>`);
+  if (it.has_lyrics) rows.push(`<tr><td class="c"><input type="checkbox" data-rvf="lyrics" checked></td><td class="f">Lyrics</td>
+      <td class="o empty">none</td><td class="n">found<div class="rv-lyr">${esc(it.lyrics)}${it.lyrics.length >= 600 ? "…" : ""}</div></td></tr>`);
+  $("#revBody").innerHTML = `
+    <div class="rv-covers">
+      <div class="rv-cov">${c.has_cover ? `<img src="${cov}" alt="">` : `<div class="noimg"></div>`}${it.cover ? "Now" : "Cover"}</div>
+      ${it.cover ? `<span class="rv-arrow">→</span><div class="rv-cov new"><img src="/api/review/${it.id}/cover" alt="">Suggested</div>` : ""}
+      <div class="rv-song">
+        <h4>${esc(c.title)}</h4>
+        <div class="muted">${esc(c.artist) || "<i>no artist</i>"}${c.album ? " · " + esc(c.album) : ""}${c.year ? " · " + c.year : ""}</div>
+        ${it.match ? `<div class="small muted" style="margin-top:8px">Matched in the iTunes Store:<br>${esc(it.match)}</div>`
+                   : `<div class="small muted" style="margin-top:8px">Lyrics from LRCLIB</div>`}
+      </div>
+    </div>
+    <table class="rv-tbl"><tbody>${rows.join("")}</tbody></table>
+    <div class="rv-btns">
+      <button type="button" id="rvPrev" title="Previous (←)" ${rv.idx === 0 ? "disabled" : ""}>‹</button>
+      <button type="button" id="rvNext" title="Skip for now (→)" ${rv.idx >= n - 1 ? "disabled" : ""}>›</button>
+      <span style="flex:1"></span>
+      <button type="button" class="big" id="rvKeep" title="Leave this song as it is (K)">Keep original</button>
+      <button type="button" class="big primary" id="rvChange" title="Apply the ticked changes (Enter)">Change</button>
+    </div>
+    <div class="small muted" style="margin-top:6px">Untick anything you don't want before choosing Change. The file in your library is updated.</div>`;
+}
+
+async function reviewDecide(action) {
+  const it = rv.items[rv.idx];
+  if (!it) return;
+  const fields = [...document.querySelectorAll("#revBody [data-rvf]")].filter(x => x.checked).flatMap(x => x.dataset.rvf.split(","));
+  if (action === "change" && !fields.length) action = "keep";
+  document.querySelectorAll(".rv-btns button").forEach(b => b.disabled = true);
+  try {
+    await api(`/api/review/${it.id}`, { method: "POST", body: JSON.stringify({ action, fields }) });
+  } catch (err) { if (!/Already decided/.test(err.message)) { alert(err.message); renderReview(); return; } }
+  rv.items.splice(rv.idx, 1);
+  rv.lastPending = rv.items.length;
+  if (rv.idx >= rv.items.length) rv.idx = Math.max(rv.items.length - 1, 0);
+  try { rv.status = await api("/api/review"); } catch {}
+  renderReview();
+  refreshFill();
+}
+
+$("#revDlg").addEventListener("click", e => {
+  if (e.target.id === "rvChange") reviewDecide("change");
+  else if (e.target.id === "rvKeep") reviewDecide("keep");
+  else if (e.target.id === "rvPrev" && rv.idx > 0) { rv.idx--; renderReview(); }
+  else if (e.target.id === "rvNext" && rv.idx < rv.items.length - 1) { rv.idx++; renderReview(); }
+});
+$("#revDlg").addEventListener("keydown", e => {
+  if (e.target.matches("input[type=text],input[type=search]")) return;
+  if (e.key === "Enter") { e.preventDefault(); reviewDecide("change"); }
+  else if (e.key.toLowerCase() === "k") reviewDecide("keep");
+  else if (e.key === "ArrowLeft" && rv.idx > 0) { rv.idx--; renderReview(); }
+  else if (e.key === "ArrowRight" && rv.idx < rv.items.length - 1) { rv.idx++; renderReview(); }
+});
+$("#revBtn").onclick = () => loadReview(true);
+$("#fillStop").onclick = () => api("/api/review/stop", { method: "POST" });
+
+async function showTrack(t) {
+  const info = await api("/api/track?path=" + encodeURIComponent(t.path));
+  const dlg = $("#trackDlg");
+  dlg.innerHTML = `
+    <div class="dlg">
+      <div>
+        ${info.has_cover ? `<img src="/api/cover?path=${encodeURIComponent(t.path)}" alt="">` : `<img alt="">`}
+        <audio controls preload="none" src="/api/audio?path=${encodeURIComponent(t.path)}" style="width:180px;margin-top:8px"></audio>
+      </div>
+      <div style="min-width:0">
+        <h3>${esc(info.title)}</h3>
+        <div class="muted">${esc(info.artist)}</div>
+        <div class="kv">
+          <div>Album</div><div>${esc(info.album) || "—"}</div>
+          <div>Album artist</div><div>${esc(info.albumartist) || "—"}</div>
+          <div>Year</div><div>${info.year || "—"}</div>
+          <div>Genre</div><div>${esc(info.genre) || "—"}</div>
+          <div>Track</div><div>${info.track ? info.track + (info.track_total ? " of " + info.track_total : "") : "—"}</div>
+          <div>Format</div><div>${esc(info.ext.slice(1).toUpperCase())} · ${info.bitrate} kbps</div>
+          <div>File</div><div class="small" style="word-break:break-all">${esc(t.path)}</div>
+        </div>
+        <div class="lyrics">${info.lyrics ? esc(info.lyrics) : '<span class="muted">No lyrics</span>'}</div>
+        <div class="row" style="margin-top:10px;flex-wrap:wrap">
+          <select id="trkPl">${playlists.map(p => `<option value="${p.id}" ${p.id === lastPl ? "selected" : ""}>${esc(p.name)}</option>`).join("")}<option value="new">New playlist…</option></select>
+          <button id="trkAdd" data-path="${esc(t.path)}">Add to playlist</button>
+          ${ipodBtn(t)}
+          <span style="flex:1"></span>
+          <button onclick="this.closest('dialog').close()">Close</button>
+        </div>
+        <div class="small muted" id="trkMsg" style="margin-top:4px"></div>
+      </div>
+    </div>`;
+  dlg.showModal();
+}
+
+document.addEventListener("click", async e => {
+  const b = e.target.closest("button[data-sync],button[data-eject]");
+  if (b) {
+    b.disabled = true;
+    try {
+      if (b.dataset.sync) await api(`/api/sync/${b.dataset.sync}`, { method: "POST" });
+      else await api(`/api/eject/${b.dataset.eject}`, { method: "POST" });
+    } catch (err) { alert(err.message); }
+    refreshStatus();
+    return;
+  }
+  // ---- selection + playlists
+  const pick = e.target.closest("[data-pick]");
+  if (pick || e.target.closest("td.sel")) {
+    const t = pick ? library[+pick.dataset.pick] : library[+e.target.closest("tr").dataset.i];
+    const on = pick ? pick.checked : !selected.has(t.path);
+    on ? selected.add(t.path) : selected.delete(t.path);
+    renderLibrary();
+    return;
+  }
+  if (e.target.id === "selAll") {
+    shownSongs.forEach(t => e.target.checked ? selected.add(t.path) : selected.delete(t.path));
+    renderLibrary();
+    return;
+  }
+  if (e.target.id === "selClear") { selected.clear(); renderLibrary(); return; }
+  if (e.target.id === "selRm") {
+    const paths = library.filter(t => selected.has(t.path) && !t.removed).map(t => t.path);
+    if (await removeFromIpod(paths)) { selected.clear(); renderLibrary(); }
+    return;
+  }
+  const nb = e.target.closest("[data-napps]");
+  if (nb) { e.stopPropagation(); installFromStore(nb.dataset.napps, nb); return; }
+  const sa = e.target.closest("[data-storeapp]");
+  if (sa) { showStoreApp(store[+sa.dataset.storeapp]); return; }
+  const sc = e.target.closest("[data-storecat]");
+  if (sc) { storeCat = sc.dataset.storecat; loadStore(); return; }
+  const ar = e.target.closest("[data-apprm]");
+  if (ar) {
+    if (confirm("Remove this app from the iPod at the next sync? It stays in PodBridge so you can put it back.")) {
+      await api("/api/ipod/remove", { method: "POST", body: JSON.stringify({ paths: [ar.dataset.apprm] }) });
+      loadApps(false);
+    }
+    return;
+  }
+  const ab = e.target.closest("[data-appback]");
+  if (ab) { await api("/api/ipod/restore", { method: "POST", body: JSON.stringify({ paths: [ab.dataset.appback] }) }); loadApps(false); return; }
+  const ad = e.target.closest("[data-appdel]");
+  if (ad) {
+    if (confirm(`Delete “${ad.dataset.name}” from PodBridge? The next sync also removes it (and the data folders it brought) from every iPod it's on.`)) {
+      await api(`/api/apps/${encodeURIComponent(ad.dataset.appdel)}`, { method: "DELETE" });
+      store.forEach(s => { if (`store-${s.slug}` === ad.dataset.appdel) { s.in_library = false; s.update = false; } });
+      renderStore();
+      loadApps(false);
+    }
+    return;
+  }
+  if (e.target.id === "appFileBtn") { $("#appFile").click(); return; }
+  if (e.target.id === "selBack") { await putBackOnIpod([...selected]); selected.clear(); renderLibrary(); return; }
+  const rmb = e.target.closest("[data-ipodrm],[data-ipodback]");
+  if (rmb) {
+    const dlg = rmb.closest("dialog");
+    if (rmb.dataset.ipodrm !== undefined) { if (await removeFromIpod([rmb.dataset.ipodrm]) && dlg) dlg.close(); }
+    else { await putBackOnIpod([rmb.dataset.ipodback]); if (dlg) dlg.close(); }
+    return;
+  }
+  if (e.target.id === "selFill") { startCheck([...selected]); selected.clear(); renderLibrary(); return; }
+  if (e.target.id === "fillBtn") { startCheck(null); return; }
+  if (e.target.id === "selAdd" || e.target.id === "trkAdd") {
+    const paths = e.target.id === "selAdd" ? [...selected] : [e.target.dataset.path];
+    const plId = e.target.id === "selAdd" ? $("#selPl").value : $("#trkPl").value;
+    try {
+      const msg = await addToPlaylist(plId, paths);
+      if (msg) {
+        if (e.target.id === "selAdd") { selected.clear(); renderLibrary(); }
+        else $("#trkMsg").textContent = msg;
+      }
+    } catch (err) { alert(err.message); }
+    return;
+  }
+  const plb = e.target.closest("[data-pl]");
+  if (plb) { curPl = +plb.dataset.pl; renderPlaylists(); return; }
+  if (e.target.id === "plNew") {
+    const name = prompt("Name for the new playlist:");
+    if (name && name.trim()) {
+      try {
+        const p = await api("/api/playlists", { method: "POST", body: JSON.stringify({ name: name.trim() }) });
+        curPl = p.id; await loadPlaylists();
+      } catch (err) { alert(err.message); }
+    }
+    return;
+  }
+  if (e.target.id === "plRename") {
+    const name = prompt("Rename playlist:", plData.name);
+    if (name && name.trim() && name.trim() !== plData.name) {
+      try { await api(`/api/playlists/${curPl}`, { method: "PUT", body: JSON.stringify({ name: name.trim() }) }); await loadPlaylists(); }
+      catch (err) { alert(err.message); }
+    }
+    return;
+  }
+  if (e.target.id === "plDelete") {
+    if (confirm(`Delete the playlist “${plData.name}”?\n\nThe songs stay in your library. The playlist is also removed from your iPods at their next sync.`)) {
+      await api(`/api/playlists/${curPl}`, { method: "DELETE" });
+      curPl = null; await loadPlaylists();
+    }
+    return;
+  }
+  const mv = e.target.closest("[data-plmove]");
+  if (mv) {
+    const i = +mv.dataset.plmove, j = i + +mv.dataset.d, items = plData.items.map(t => t.path);
+    [items[i], items[j]] = [items[j], items[i]];
+    await savePlItems(items);
+    return;
+  }
+  const rm = e.target.closest("[data-plrm]");
+  if (rm) {
+    const items = plData.items.map(t => t.path);
+    items.splice(+rm.dataset.plrm, 1);
+    await savePlItems(items);
+    return;
+  }
+  const tr = e.target.closest("tr[data-i]");
+  if (tr) showTrack(library[+tr.dataset.i]);
+  const vr = e.target.closest("tr[data-v]");
+  if (vr) showVideo(videos[+vr.dataset.v]);
+  const t = e.target.closest("[data-vtab]");
+  if (t) {
+    document.querySelectorAll("[data-vtab]").forEach(x => x.classList.toggle("on", x === t));
+    document.querySelectorAll("[data-vpane]").forEach(p => p.hidden = p.dataset.vpane !== t.dataset.vtab);
+  }
+  const lt = e.target.closest("[data-ltab]");
+  if (lt) {
+    libTab = lt.dataset.ltab;
+    document.querySelectorAll("[data-ltab]").forEach(x => x.classList.toggle("on", x === lt));
+    renderLibrary();
+  }
+  const vc = e.target.closest("[data-vcancel]");
+  if (vc) { await api(`/api/video/jobs/${vc.dataset.vcancel}/cancel`, { method: "POST" }); refreshVideoJobs(); }
+  if (e.target.id === "vClear") { await api("/api/video/jobs/clear", { method: "POST" }); refreshVideoJobs(); }
+  const ja = e.target.closest("[data-jfadd]");
+  if (ja) jfAdd([ja.dataset.jfadd], ja);
+  const js = e.target.closest("[data-jfshow]");
+  if (js) jfShow(js.dataset.jfshow, js.dataset.name);
+  const jp = e.target.closest("[data-jfpage]");
+  if (jp) jfOpen($("#jfBody").dataset.q || "", $("#jfBody").dataset.types || "Movie,Series", +jp.dataset.jfpage);
+  const sel = e.target.closest("[data-jfsel]");
+  if (sel) document.querySelectorAll(".eps input:not(:disabled)").forEach(c =>
+    c.checked = sel.dataset.jfsel === "all" ? true : sel.dataset.jfsel === "none" ? false
+      : (c.dataset.season === sel.dataset.jfsel ? true : c.checked));
+  if (e.target.id === "jfAddEps") {
+    const ids = [...document.querySelectorAll(".eps input:checked")].map(c => c.value);
+    if (!ids.length) return alert("Tick the episodes you want first.");
+    jfAdd(ids, e.target);
+  }
+  const th = e.target.closest("th[data-k]");
+  if (th) { sortDir = th.dataset.k === sortK ? -sortDir : 1; sortK = th.dataset.k; renderLibrary(); }
+});
+
+// ---------------------------------------------------------------- song search
+let srResults = [];
+async function songSearch(q) {
+  const dlg = $("#searchDlg");
+  if (!dlg.open) dlg.showModal();
+  $("#srQ").value = q;
+  $("#srBar").hidden = true;
+  $("#srBody").innerHTML = `<div class="muted">Searching…</div>`;
+  try { srResults = await api("/api/search?q=" + encodeURIComponent(q)); }
+  catch (err) { $("#srBody").innerHTML = `<div class="err">${esc(err.message)}</div>`; return; }
+  $("#srBar").hidden = !srResults.length;
+  $("#srCount").textContent = `${srResults.length} result${srResults.length === 1 ? "" : "s"} from YouTube Music`;
+  $("#srGetSel").disabled = true;
+  $("#srBody").innerHTML = srResults.map((s, i) => `
+    <div class="sr">
+      <input type="checkbox" data-srpick="${i}" ${s.in_library ? "disabled" : ""}>
+      ${s.cover ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(s.cover)}" alt="">` : `<div class="noimg"></div>`}
+      <div class="t">
+        <div title="${esc(s.title)}">${esc(s.title)}${s.explicit ? `<span class="e">E</span>` : ""}</div>
+        <div class="small muted">${esc(s.artists)}${s.album ? " · " + esc(s.album) : ""}</div>
+      </div>
+      <span class="small muted">${s.duration_ms ? dur(s.duration_ms) : ""}</span>
+      ${s.in_library ? `<button disabled>In library</button>` : `<button class="primary" data-srget="${i}">Download</button>`}
+    </div>`).join("") || `<div class="empty">Nothing found. Try the artist and song name, e.g. “Coolio Gangsta's Paradise”.</div>`;
+}
+async function srDownload(idx, btns) {
+  btns.forEach(b => b.disabled = true);
+  try {
+    const r = await api("/api/search/download", { method: "POST", body: JSON.stringify({ songs: idx.map(i => srResults[i].song) }) });
+    idx.forEach(i => { const b = document.querySelector(`[data-srget="${i}"]`); if (b) b.textContent = "Queued"; const c = document.querySelector(`[data-srpick="${i}"]`); if (c) { c.checked = false; c.disabled = true; } });
+    $("#dlMsg").textContent = `Queued ${r.queued} song${r.queued === 1 ? "" : "s"}` + (r.already ? ` · ${r.already} already in library` : "");
+    refreshQueue();
+  } catch (err) { alert(err.message); btns.forEach(b => b.disabled = false); }
+  $("#srGetSel").disabled = !document.querySelector("[data-srpick]:checked");
+}
+$("#srForm").addEventListener("submit", e => { e.preventDefault(); const q = $("#srQ").value.trim(); if (q) songSearch(q); });
+$("#searchDlg").addEventListener("click", e => {
+  const g = e.target.closest("[data-srget]");
+  if (g) return srDownload([+g.dataset.srget], [g]);
+  if (e.target.closest("[data-srpick]")) $("#srGetSel").disabled = !document.querySelector("[data-srpick]:checked");
+  if (e.target.id === "srGetSel") {
+    const idx = [...document.querySelectorAll("[data-srpick]:checked")].map(c => +c.dataset.srpick);
+    if (idx.length) srDownload(idx, [e.target]);
+  }
+});
+
+$("#dlForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const url = $("#dlUrl").value.trim();
+  if (!url) return;
+  if (!/^https?:\/\//i.test(url)) { songSearch(url); $("#dlUrl").value = ""; return; }
+  $("#dlBtn").disabled = true;
+  $("#dlMsg").textContent = "Looking up link…";
+  try {
+    const r = await api("/api/download", { method: "POST", body: JSON.stringify({ url }) });
+    $("#dlMsg").textContent = `Queued ${r.queued} song${r.queued === 1 ? "" : "s"}${r.name ? " from " + r.name : ""}` +
+      (r.already ? ` · ${r.already} already in library` : "");
+    $("#dlUrl").value = "";
+  } catch (err) { $("#dlMsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  $("#dlBtn").disabled = false;
+  refreshQueue();
+});
+
+$("#ytForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const url = $("#ytUrl").value.trim();
+  if (!url) return;
+  $("#ytBtn").disabled = true;
+  $("#vMsg").textContent = "Looking up link…";
+  try {
+    const jobs = await api("/api/video/youtube", { method: "POST",
+      body: JSON.stringify({ url, kind: +$("#ytKind").value }) });
+    const n = jobs.filter(j => j.status === "queued").length;
+    $("#vMsg").textContent = `Queued ${n} video${n === 1 ? "" : "s"}` + (jobs.length > n ? ` · ${jobs.length - n} already in library` : "");
+    $("#ytUrl").value = "";
+  } catch (err) { $("#vMsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  $("#ytBtn").disabled = false;
+  refreshVideoJobs();
+});
+$("#jfForm").addEventListener("submit", e => { e.preventDefault(); jfOpen($("#jfQ").value.trim(), $("#jfTypes").value); });
+$("#jfBack").onclick = () => jfStack.length && jfStack[jfStack.length - 1]();
+$("#jfTest").onclick = async () => {
+  $("#jfTestMsg").textContent = " Saving and testing…";
+  await saveSettings();
+  try {
+    const r = await api("/api/jellyfin/test");
+    $("#jfTestMsg").innerHTML = ` <span style="color:var(--ok)">Connected</span> · users: ${r.users.map(u => esc(u.name)).join(", ")}`;
+  } catch (err) { $("#jfTestMsg").innerHTML = ` <span class="err">${esc(err.message)}</span>`; }
+};
+
+$("#search").addEventListener("input", renderLibrary);
+$("#openLib").onclick = () => api("/api/open-library", { method: "POST" });
+
+$("#settingsBtn").onclick = async () => {
+  const s = await api("/api/settings");
+  $("#s_library_dir").value = s.library_dir;
+  for (const k of ["auto_sync", "push_to_ipod", "pull_from_ipod", "fetch_missing_metadata", "videos_to_ipod",
+                   "jellyfin_server_transcode", "sync_playlists"]) $("#s_" + k).checked = !!s[k];
+  for (const k of ["jellyfin_url", "jellyfin_api_key", "jellyfin_user"]) $("#s_" + k).value = s[k] || "";
+  $("#s_guid").value = Object.entries(s.firewire_guid_overrides || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+  $("#jfTestMsg").textContent = "";
+  $("#setDlg").showModal();
+};
+async function saveSettings() {
+  const g = {};
+  for (const part of $("#s_guid").value.split(",")) {
+    const m = part.trim().match(/^([A-Za-z]):?\s*=\s*(?:0x)?([0-9A-Fa-f]{16})$/);
+    if (m) g[m[1].toUpperCase()] = m[2].toUpperCase();
+  }
+  await api("/api/settings", { method: "POST", body: JSON.stringify({
+    library_dir: $("#s_library_dir").value.trim(),
+    auto_sync: $("#s_auto_sync").checked, push_to_ipod: $("#s_push_to_ipod").checked,
+    pull_from_ipod: $("#s_pull_from_ipod").checked, fetch_missing_metadata: $("#s_fetch_missing_metadata").checked,
+    videos_to_ipod: $("#s_videos_to_ipod").checked, jellyfin_server_transcode: $("#s_jellyfin_server_transcode").checked,
+    sync_playlists: $("#s_sync_playlists").checked,
+    jellyfin_url: $("#s_jellyfin_url").value.trim(), jellyfin_api_key: $("#s_jellyfin_api_key").value.trim(),
+    jellyfin_user: $("#s_jellyfin_user").value.trim(),
+    firewire_guid_overrides: g }) });
+  libVersion = -1;
+}
+$("#saveSet").onclick = saveSettings;
+
+refreshStatus(); refreshQueue(); refreshVideoJobs(); loadPlaylists(); refreshFill();
+setInterval(refreshStatus, 1500);
+setInterval(refreshFill, 2000);
+setInterval(refreshQueue, 2500);
+setInterval(refreshVideoJobs, 2000);
+</script>
+</body>
+</html>
