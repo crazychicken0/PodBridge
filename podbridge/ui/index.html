@@ -573,7 +573,7 @@ function renderApps() {
   $("#appNote").innerHTML = !ips.length
     ? `Apps run on an iPod nano 7G with <a href="${appData.guide}" target="_blank" rel="noopener">NanoApps</a> installed. Plug it in to install the apps below.`
     : ips.map(i => i.nanoapps
-        ? `<b>${esc(i.name)}</b>: NanoApps is installed${i.bundles.length ? ` · ${i.bundles.length} app${i.bundles.length === 1 ? "" : "s"} in /Apps` : ""}.`
+        ? `<b>${esc(i.name)}</b>: NanoApps is installed${i.bundles.length ? ` · ${i.bundles.length} app${i.bundles.length === 1 ? "" : "s"} in /Apps` : ""}. After installing, eject, then open Settings and go Home (or restart the iPod) so new apps show up.`
         : `<b>${esc(i.name)}</b> doesn't have NanoApps yet, so apps wait until it does. NanoApps is a custom firmware you install yourself
            with iTunes or Apple Devices (Shift-click <i>Check for Update</i> and pick the NanoApps IPSW), plus four folders copied to the iPod:
            <a href="${appData.guide}" target="_blank" rel="noopener">setup guide</a>.`).join("<br>");
@@ -657,7 +657,7 @@ async function installFromStore(slug, btn) {
   document.querySelectorAll(`[data-napps="${CSS.escape(slug)}"]`).forEach(b => { b.disabled = true; b.textContent = "Getting…"; });
   try {
     const r = await api(`/api/napps/install/${encodeURIComponent(slug)}`, { method: "POST" });
-    $("#appMsg").innerHTML = `Added <b>${esc(r.name)}</b>. ${appData.ipods.some(i => i.nanoapps) ? "Installing on your iPod now…" : "It goes on your iPod at the next sync."}`;
+    $("#appMsg").innerHTML = `Added <b>${esc(r.name)}</b>. ${appData.ipods.some(i => i.nanoapps) ? "It's copied to your iPod at the next sync (a few seconds). Then eject the iPod; if the app isn't on the Home Screen, open Settings and go Home, or restart the iPod. New icons can also be on a later Home Screen page." : "It goes on your iPod at the next sync."}`;
     const dlg = $("#appDlg"); if (dlg.open) dlg.close();
     store.forEach(s => { if (s.slug === slug) { s.in_library = true; s.update = false; } });
     renderStore();

@@ -83,7 +83,10 @@ always syncs, run `install-startup.ps1` once.
   already in `/Data` or `/Library` (saves, game files). *Your apps* lists PodBridge's apps plus every app already on
   the connected iPod. *Uninstall* removes an app from the iPod but keeps it in PodBridge (at the next sync;
   *Reinstall* puts it back); for apps that only exist on the iPod it deletes the app folder right away, after a
-  confirmation. *Delete* removes an app from PodBridge and every iPod it's on. Packages are unpacked safely
+  confirmation. *Delete* removes an app from PodBridge and every iPod it's on. If a new app doesn't appear on the
+  iPod, eject it, then open Settings and go Home (or restart the iPod), and check later Home Screen pages. The
+  firmware only looks for new apps then. Apps are copied byte for byte from the package, so an app that still
+  doesn't show is a problem with that app's build or your NanoApps version, which PodBridge can't fix. Packages are unpacked safely
   (nothing can land outside Apps/Data/Library/iOS), but apps on napps.store are community-made and run on your
   iPod, so install what you trust. PodBridge doesn't flash firmware: NanoApps itself (a custom firmware, installed
   with iTunes or Apple Devices, plus four folders on the iPod) must already be set up; the tab links the
