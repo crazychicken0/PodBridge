@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import logging
 import logging.handlers
+import os
 import socket
 import sys
 import threading
@@ -21,6 +22,10 @@ def _port_busy(port: int) -> bool:
 
 
 def main():
+    # pythonw (PodBridge.vbs, Startup) has no stdout/stderr: give libraries something to write to
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
     ap = argparse.ArgumentParser(prog="podbridge")
     ap.add_argument("--background", action="store_true", help="no window (e.g. when started with Windows)")
     ap.add_argument("--browser", action="store_true", help="open in the default browser instead of an app window")
@@ -42,7 +47,9 @@ def main():
 
     core = App()
     core.start()
-    server = uvicorn.Server(uvicorn.Config(create(core), host="127.0.0.1", port=port, log_level="warning"))
+    # log_config=None: uvicorn's own log setup needs a console and crashes under pythonw (no stdout)
+    server = uvicorn.Server(uvicorn.Config(create(core), host="127.0.0.1", port=port, log_level="warning",
+                                           log_config=None))
     t = threading.Thread(target=server.run, daemon=True)
     t.start()
     while not server.started:
