@@ -480,6 +480,13 @@ async function refreshStatus() {
     ? `Last sync (${esc(r.device)}): ${r.pushed} songs${r.videos ? ` + ${r.videos} videos` : ""} added to iPod, ${r.pulled} copied from iPod` +
       (r.playlists && (r.playlists.to_ipod || r.playlists.from_ipod || r.playlists.deleted)
         ? ` · playlists: ${r.playlists.to_ipod} to iPod, ${r.playlists.from_ipod} from iPod${r.playlists.deleted ? `, ${r.playlists.deleted} deleted` : ""}` : "") +
+      [r.updated ? `${r.updated} edited song${r.updated === 1 ? "" : "s"} updated on the iPod` : "",
+       r.removed ? `${r.removed} removed from the iPod` : "",
+       r.companion && (r.companion.applied || r.companion.failed || r.companion.waiting)
+         ? `PodBridge app on the iPod: ${r.companion.applied} change${r.companion.applied === 1 ? "" : "s"} applied` +
+           (r.companion.failed ? `, ${r.companion.failed} failed` : "") +
+           (r.companion.waiting ? `, ${r.companion.waiting} waiting for the next sync` : "") : ""]
+        .filter(Boolean).map(x => ` · ${x}`).join("") +
       (r.errors.length ? `<div class="err">${r.errors.slice(0, 4).map(esc).join("<br>")}</div>` : "")
     : "";
   // Log

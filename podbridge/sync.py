@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, metadata
+from . import companion, config, metadata
 from .devices import NANO7, IPodInfo
 from .ipod import backup_device_db, open_backend
 from .library import Library
@@ -197,11 +197,27 @@ class SyncEngine:
             if stale:
                 self.state.unlink_ipod_ids(dev.serial, stale)
 
+            # ---- changes made on the iPod in the PodBridge Companion app (companion.py)
+            comp = None
+            if dev.kind == NANO7 and companion.enabled(dev):
+                comp = companion.apply_changes(self, dev, backend, ipod_tracks, cfg)
+                if comp is not None:
+                    result["companion"] = {"applied": comp.applied, "failed": len(comp.errors),
+                                           "waiting": len(comp.keep)}
+                    result["errors"] += comp.errors
+                    if comp.removed_ids:
+                        self.state.unlink_ipod_ids(dev.serial, comp.removed_ids)
+                        self.state.forget_ipod_items(dev.serial, comp.removed_ids)
+                        ipod_tracks = [t for t in ipod_tracks if t["id"] not in comp.removed_ids]
+                    if comp.library_changed:
+                        self.library.scan()
+                        lib_tracks = self.library.tracks()
+
             # ---- remove what you took off this iPod in PodBridge (the library copy stays)
             self._excl = {_pkey(e["path"]) for e in self.state.exclusions(dev.serial)}
-            result["removed"] = 0
-            removed_ids: set[str] = set()
-            did_backup = False
+            result["removed"] = len(comp.removed_ids) if comp else 0
+            removed_ids: set[str] = set(comp.removed_ids) if comp else set()
+            did_backup = bool(comp and comp.backed_up)
             doomed = [l for l in self.state.links(dev.serial) if _pkey(l["path"]) in self._excl]
             if doomed and hasattr(backend, "remove_item"):
                 self._p(phase="Backing up iPod database")
@@ -420,7 +436,7 @@ class SyncEngine:
                 self._p(phase="Syncing playlists", current="")
                 try:
                     pres = self._sync_playlists(dev, backend, backed_up=bool(
-                        to_push or vids_to_push or books_to_push or removed_ids or to_update))
+                        did_backup or to_push or vids_to_push or books_to_push or removed_ids or to_update))
                     result["playlists"] = pres
                 except Exception as e:
                     log.exception("playlist sync failed")
@@ -435,6 +451,14 @@ class SyncEngine:
                 except Exception as e:
                     log.exception("app sync failed")
                     result["errors"].append(f"apps: {e}")
+
+            # ---- what the Companion app lists (songs, playlists, how its changes went)
+            if dev.kind == NANO7 and companion.enabled(dev):
+                try:
+                    companion.export(dev, backend, comp)
+                except Exception as e:
+                    log.exception("companion export failed")
+                    result["errors"].append(f"PodBridge Companion files: {e}")
 
             self.state.touch_device(dev.serial, dev.name, dev.model, synced=True)
             log.info("sync %s done: %s", dev.name, result)
