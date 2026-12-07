@@ -8,3 +8,6 @@ venv/
 .env
 settings.json
 state.db
+
+# machine-specific shortcut
+*.lnk
