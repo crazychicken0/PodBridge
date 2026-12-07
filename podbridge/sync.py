@@ -49,6 +49,64 @@ class SyncEngine:
     def _p(self, **kw):
         self.progress.update(kw)
 
+    @staticmethod
+    def _sig(path) -> str:
+        try:
+            return metadata.content_sig(path)
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _text_differs(t: dict, it: dict) -> bool:
+        """Do the library song's tags differ from what the iPod shows for its copy?"""
+        def s(v):
+            return str(v or "").strip()
+
+        def n(v):
+            try:
+                return int(v or 0)
+            except (TypeError, ValueError):
+                return 0
+        if any(s(t.get(k)) != s(it.get(k)) for k in ("title", "artist", "album", "genre") if k in it):
+            return True
+        if "albumartist" in it and (s(t.get("albumartist")) or s(t.get("artist"))) != (
+                s(it.get("albumartist")) or s(it.get("artist"))):
+            return True
+        return any(n(t.get(k)) != n(it.get(k)) for k in ("year", "track", "disc") if k in it)
+
+    def _plan_updates(self, dev: IPodInfo, ipod_tracks: list[dict], lib_tracks: list[dict]):
+        """Linked songs whose library file was edited (tags, lyrics or cover) after their copy
+        on the iPod was made. Returns [(library track, link, new signature)]."""
+        ipod_by_id = {t["id"]: t for t in ipod_tracks}
+        lib_by_path = {_pkey(t["path"]): t for t in lib_tracks}
+        reviewed = {_pkey(r["path"]): r for r in self.state.q("SELECT path, decision, at FROM meta_reviews")}
+        out = []
+        for l in self.state.links(dev.serial):
+            t, it = lib_by_path.get(_pkey(l["path"])), ipod_by_id.get(l["ipod_id"])
+            if t is None or it is None or _pkey(t["path"]) in self._excl:
+                continue
+            old = l.get("sig") or ""
+            try:
+                st = Path(t["path"]).stat()
+            except OSError:
+                continue
+            if old.startswith(f"{st.st_mtime_ns}:{st.st_size}|"):
+                continue                                  # not touched since the iPod copy was made
+            cur = self._sig(t["path"])
+            if not cur:
+                continue
+            if old:
+                changed = old.split("|", 1)[1] != cur.split("|", 1)[1]
+            else:       # linked before edits were tracked: go by the tags and the review log
+                r = reviewed.get(_pkey(t["path"]))
+                changed = self._text_differs(t, it) or bool(
+                    r and r["decision"] in ("change", "manual") and (r["at"] or 0) > (l["linked"] or 0))
+            if changed:
+                out.append((t, l, cur))
+            else:
+                self.state.set_link_sig(dev.serial, l["ipod_id"], cur)
+        return out
+
     # ------------------------------------------------------------------ plan
     def _plan(self, dev: IPodInfo, ipod_tracks: list[dict], lib_tracks: list[dict], cfg: dict):
         links = self.state.links(dev.serial)
@@ -143,10 +201,12 @@ class SyncEngine:
             self._excl = {_pkey(e["path"]) for e in self.state.exclusions(dev.serial)}
             result["removed"] = 0
             removed_ids: set[str] = set()
+            did_backup = False
             doomed = [l for l in self.state.links(dev.serial) if _pkey(l["path"]) in self._excl]
             if doomed and hasattr(backend, "remove_item"):
                 self._p(phase="Backing up iPod database")
                 backup_device_db(dev)
+                did_backup = True
                 for l in doomed:
                     self._p(phase="Removing from iPod", current=Path(l["path"]).stem)
                     try:
@@ -174,16 +234,49 @@ class SyncEngine:
             book_links, books_to_push, books_to_pull = self._plan_books(
                 dev, ipod_books, push=hasattr(backend, "add_audiobook") and cfg["push_to_ipod"],
                 pull=cfg["pull_from_ipod"])
-            for ipod_id, path, key in new_links + vid_links + book_links:
+            for ipod_id, path, key in new_links:
+                self.state.link(dev.serial, ipod_id, path, key, sig=self._sig(path))
+            for ipod_id, path, key in vid_links + book_links:
                 self.state.link(dev.serial, ipod_id, path, key)
             result["linked"] = len(new_links) + len(vid_links) + len(book_links)
             result["videos"] = 0
             result["videos_pulled"] = 0
             result["audiobooks"] = 0
             result["audiobooks_pulled"] = 0
+            result["updated"] = 0
+            to_update = []
+            if hasattr(backend, "replace_track") and cfg["push_to_ipod"]:
+                to_update = self._plan_updates(dev, ipod_tracks, lib_tracks)
             total = (len(to_push) + len(to_pull) + len(vids_to_push) + len(vids_to_pull)
-                     + len(books_to_push) + len(books_to_pull))
+                     + len(books_to_push) + len(books_to_pull) + len(to_update))
             self._p(total=total)
+
+            # ---- songs edited in PodBridge: re-create them on the iPod with the new tags / lyrics / cover
+            if to_update:
+                if not did_backup:
+                    self._p(phase="Backing up iPod database")
+                    backup_device_db(dev)
+                    did_backup = True
+                for t, l, cur in to_update:
+                    src = Path(t["path"])
+                    self._p(phase="Updating songs on the iPod", current=f"{t['artist']} - {t['title']}")
+                    try:
+                        info = metadata.read_info(src)
+                        new_id = backend.replace_track(l["ipod_id"], src, info, metadata.get_cover(src),
+                                                       info.get("lyrics") or "")
+                        self.state.unlink_ipod_ids(dev.serial, [l["ipod_id"]])
+                        self.state.link(dev.serial, new_id, str(src), t["key"], sig=cur)
+                        self.state.replace_ipod_item(dev.serial, l["ipod_id"], new_id)
+                        result["updated"] += 1
+                        log.info("updated on %s: %s - %s", dev.name, info["artist"], info["title"])
+                        if result["updated"] % 25 == 0:
+                            backend.commit()
+                    except Exception as e:
+                        log.exception("update failed: %s", src)
+                        result["errors"].append(f"update {src.name}: {e}")
+                    self._p(done=self.progress["done"] + 1)
+                self._p(phase="Writing iPod database", current="")
+                backend.commit()
 
             # ---- pull audiobooks: iPod -> library (read-only on the iPod)
             for b in books_to_pull:
@@ -221,7 +314,8 @@ class SyncEngine:
                 try:
                     path = self._pull_one(t)
                     if path:
-                        self.state.link(dev.serial, t["id"], str(path), metadata.match_key(t["artist"], t["title"]))
+                        self.state.link(dev.serial, t["id"], str(path), metadata.match_key(t["artist"], t["title"]),
+                                        sig=self._sig(path))
                         result["pulled"] += 1
                 except Exception as e:
                     log.exception("pull failed: %s", t.get("title"))
@@ -238,8 +332,10 @@ class SyncEngine:
                 if need > free - 50 * 2**20:
                     result["errors"].append(f"Not enough space on the iPod: need {need/2**20:.0f} MB, "
                                             f"have {free/2**20:.0f} MB. Some songs were skipped.")
-                self._p(phase="Backing up iPod database")
-                backup_device_db(dev)
+                if not did_backup:
+                    self._p(phase="Backing up iPod database")
+                    backup_device_db(dev)
+                    did_backup = True
                 budget = free - 50 * 2**20
                 for t in to_push:
                     src = Path(t["path"])
@@ -254,7 +350,7 @@ class SyncEngine:
                         cover = metadata.get_cover(src)
                         ipod_id = backend.add_track(src, info, cover, info.get("lyrics") or "")
                         budget -= size
-                        self.state.link(dev.serial, ipod_id, str(src), t["key"])
+                        self.state.link(dev.serial, ipod_id, str(src), t["key"], sig=self._sig(src))
                         result["pushed"] += 1
                         # commit every 25 songs so an unplug mid-sync loses little
                         if result["pushed"] % 25 == 0:
@@ -324,7 +420,7 @@ class SyncEngine:
                 self._p(phase="Syncing playlists", current="")
                 try:
                     pres = self._sync_playlists(dev, backend, backed_up=bool(
-                        to_push or vids_to_push or books_to_push or removed_ids))
+                        to_push or vids_to_push or books_to_push or removed_ids or to_update))
                     result["playlists"] = pres
                 except Exception as e:
                     log.exception("playlist sync failed")

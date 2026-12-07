@@ -264,6 +264,33 @@ class Nano7Backend:
                     "bookmark_time_ms_common": 0.0, "user_rating": 0, "user_rating_common": 0,
                     "play_count_user_original": 0, "skip_count_user_original": 0}
 
+    def replace_track(self, ipod_id: str, src: Path, info: dict, cover: bytes | None, lyrics: str) -> str:
+        """Re-create a song from its (edited) library file: the old item and its file go,
+        a new one takes its place in the same playlists, with the play counts and rating."""
+        old = int(ipod_id)
+        in_lists = [(p["id"], p["items"]) for p in self.list_playlists() if str(old) in p["items"]]
+        stats = None
+        try:
+            dyn = self.lib.cx["Dynamic.itdb"]
+            dyn.row_factory = sqlite3.Row
+            r = dyn.execute("SELECT * FROM item_stats WHERE item_pid=?", (old,)).fetchone()
+            stats = dict(r) if r else None
+        except sqlite3.Error:
+            pass
+        self.remove_item(str(old))
+        new = self.add_track(src, info, cover, lyrics)
+        if stats:
+            cols = self._cols("Dynamic.itdb", "item_stats")
+            keep = {k: stats[k] for k in self._FRESH_STATS if k in stats and k in cols}
+            if keep:
+                dyn = self.lib.cx["Dynamic.itdb"]
+                dyn.execute(f"UPDATE item_stats SET {','.join(f'{k}=?' for k in keep)} WHERE item_pid=?",
+                            [*keep.values(), int(new)])
+                dyn.commit()
+        for pl_id, items in in_lists:
+            self.set_playlist_items(pl_id, [new if i == str(old) else i for i in items], touch=False)
+        return new
+
     def _reset_stats(self, pid: int) -> None:
         """ipodsync clones item_stats from an existing track, play/skip counts and rating included."""
         cols = self._cols("Dynamic.itdb", "item_stats")
@@ -772,6 +799,14 @@ class ClassicBackend:
         self.dirty = True
         self._tracks_by_id()[str(t.dbid or t.track_id)] = t
         return str(t.dbid or t.track_id)
+
+    def replace_track(self, ipod_id: str, src: Path, info: dict, cover: bytes | None, lyrics: str) -> str:
+        in_lists = [(p["id"], p["items"]) for p in self.list_playlists() if str(ipod_id) in p["items"]]
+        self.remove_item(ipod_id)
+        new = self.add_track(src, info, cover, lyrics)
+        for pl_id, items in in_lists:
+            self.set_playlist_items(pl_id, [new if i == str(ipod_id) else i for i in items])
+        return new
 
     def remove_item(self, ipod_id: str) -> str:
         t = self._tracks_by_id().pop(str(ipod_id), None)

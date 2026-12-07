@@ -83,6 +83,11 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .dlg img { width: 180px; height: 180px; object-fit: cover; border-radius: 8px; background: var(--line); }
 .dlg h3 { margin: 0 0 4px; font-size: 18px; }
 .lyrics { white-space: pre-wrap; max-height: 260px; overflow: auto; background: var(--bg); padding: 10px; border-radius: 8px; font-size: 13px; }
+.editgrid { display: grid; grid-template-columns: 96px 1fr; gap: 8px 10px; align-items: center; }
+.editgrid .row input { width: auto; }
+.edcover { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; background: var(--line); flex: none; }
+.edtext { font: inherit; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); resize: vertical; }
 .kv { display: grid; grid-template-columns: 90px 1fr; gap: 2px 10px; font-size: 13px; margin: 8px 0; }
 .kv div:nth-child(odd) { color: var(--muted); }
 label.chk { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
@@ -283,6 +288,7 @@ button.danger { color: var(--bad); }
       <select id="selPl"></select>
       <button class="primary" id="selAdd">Add to playlist</button>
       <button id="selFill">Check metadata</button>
+      <button id="selEdit">Edit metadata</button>
       <button id="selRm">Remove from iPod</button>
       <button id="selBack" hidden>Put back on iPod</button>
       <span style="flex:1"></span>
@@ -375,6 +381,7 @@ button.danger { color: var(--bad); }
   </div>
 </dialog>
 <dialog id="trackDlg"></dialog>
+<dialog id="editDlg"></dialog>
 <dialog id="videoDlg"></dialog>
 <dialog id="jfDlg">
   <div style="padding:18px">
@@ -433,7 +440,7 @@ const api = async (path, opts = {}) => {
 
 const NANO_SVG = `<svg width="34" height="52" viewBox="0 0 34 52" aria-hidden="true"><rect x="1" y="1" width="32" height="50" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><rect x="5" y="5" width="24" height="36" rx="2" fill="currentColor" opacity=".15"/><circle cx="17" cy="46" r="2.2" fill="currentColor"/></svg>`;
 
-let libVersion = -1, library = [], sortK = "artist", sortDir = 1;
+let libVersion = -1, library = [], sortK = "artist", sortDir = 1, coverBust = 0;
 
 async function refreshStatus() {
   let s;
@@ -862,7 +869,7 @@ function renderLibrary() {
   $("#lib").innerHTML = shown.map(t => `
     <tr data-i="${t._i}" class="${selected.has(t.path) ? "picked" : ""}">
       <td class="sel"><input type="checkbox" data-pick="${t._i}" ${selected.has(t.path) ? "checked" : ""}></td>
-      <td class="art">${t.has_cover ? `<img loading="lazy" src="/api/cover?path=${encodeURIComponent(t.path)}" alt="">` : `<span></span>`}</td>
+      <td class="art">${t.has_cover ? `<img loading="lazy" src="/api/cover?path=${encodeURIComponent(t.path)}&v=${coverBust}" alt="">` : `<span></span>`}</td>
       <td>${esc(t.title)}</td><td>${esc(t.artist)}</td>
       <td class="hide-sm">${esc(t.album)}</td><td class="hide-sm">${t.year || ""}</td>
       <td class="tags hide-sm"><span class="${t.has_cover ? "on" : ""}" title="Cover art">art</span><span class="${t.has_lyrics ? "on" : ""}" title="Lyrics">lyrics</span>${ipodTag(t)}</td>
@@ -1124,7 +1131,7 @@ async function showTrack(t) {
   dlg.innerHTML = `
     <div class="dlg">
       <div>
-        ${info.has_cover ? `<img src="/api/cover?path=${encodeURIComponent(t.path)}" alt="">` : `<img alt="">`}
+        ${info.has_cover ? `<img src="/api/cover?path=${encodeURIComponent(t.path)}&v=${coverBust}" alt="">` : `<img alt="">`}
         <audio controls preload="none" src="/api/audio?path=${encodeURIComponent(t.path)}" style="width:180px;margin-top:8px"></audio>
       </div>
       <div style="min-width:0">
@@ -1144,12 +1151,102 @@ async function showTrack(t) {
           <select id="trkPl">${playlists.map(p => `<option value="${p.id}" ${p.id === lastPl ? "selected" : ""}>${esc(p.name)}</option>`).join("")}<option value="new">New playlist…</option></select>
           <button id="trkAdd" data-path="${esc(t.path)}">Add to playlist</button>
           ${ipodBtn(t)}
+          <button data-edit="${esc(t.path)}">Edit metadata</button>
           <span style="flex:1"></span>
           <button onclick="this.closest('dialog').close()">Close</button>
         </div>
         <div class="small muted" id="trkMsg" style="margin-top:4px"></div>
       </div>
     </div>`;
+  dlg.showModal();
+}
+
+// ---- manual metadata editing (one song: every field; several: only what you fill in)
+const EDIT_TEXT = [["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["albumartist", "Album artist"],
+                   ["genre", "Genre"]];
+const EDIT_NUM = [["year", "Year"], ["track", "Track"], ["track_total", "of"], ["disc", "Disc"], ["disc_total", "of"]];
+
+async function openEdit(paths) {
+  if (!paths.length) return;
+  const one = paths.length === 1;
+  const info = one ? await api("/api/track?path=" + encodeURIComponent(paths[0])) : {};
+  const dlg = $("#editDlg");
+  let cover;                          // undefined = unchanged, "" = remove, data URL = replace
+  const ph = one ? "" : "leave blank to keep";
+  const text = (EDIT_TEXT.filter(([k]) => one || k !== "title")).map(([k, label]) => `
+      <label class="small muted">${label}</label>
+      <input type="text" data-f="${k}" value="${esc(info[k] ?? "")}" placeholder="${ph}">`).join("");
+  const num = (EDIT_NUM.filter(([k]) => one || k !== "track")).map(([k, label]) => `
+      <label class="small muted">${label}</label>
+      <input type="text" inputmode="numeric" data-f="${k}" value="${info[k] ? info[k] : ""}" placeholder="${one ? "" : "keep"}" style="width:76px">`).join("");
+  dlg.innerHTML = `
+    <div style="padding:18px">
+      <h3 style="margin:0 0 4px">${one ? "Edit metadata" : `Edit ${paths.length} songs`}</h3>
+      <div class="small muted" style="margin-bottom:10px">${one ? esc(paths[0]) : "Only the fields you fill in are changed on every selected song."}</div>
+      <div class="editgrid">${text}
+        <label class="small muted">Numbers</label>
+        <div class="row" style="flex-wrap:wrap;gap:6px 8px">${num}</div>
+      </div>
+      <div class="row" style="margin-top:12px;align-items:flex-start;gap:12px">
+        <img id="edCoverImg" class="edcover" alt="" ${one && info.has_cover ? `src="/api/cover?path=${encodeURIComponent(paths[0])}&v=${coverBust}"` : ""}>
+        <div>
+          <div class="small muted">Cover art (JPEG or PNG)</div>
+          <div class="row" style="margin-top:4px;gap:6px">
+            <button type="button" id="edCoverPick">Choose image…</button>
+            <button type="button" id="edCoverRm">Remove cover</button>
+          </div>
+          <input type="file" id="edCoverFile" accept="image/jpeg,image/png" hidden>
+          <div class="small muted" id="edCoverNote" style="margin-top:4px"></div>
+        </div>
+      </div>
+      ${one ? `<label class="small muted" style="display:block;margin-top:12px">Lyrics</label>
+        <textarea id="edLyrics" rows="7" class="edtext">${esc(info.lyrics || "")}</textarea>` : ""}
+      <div class="small muted" style="margin-top:8px">${one ? "Empty fields are removed from the song. " : ""}The next sync copies the changes to your iPod (the song is re-created there; its play count and playlists are kept).</div>
+      <div class="err" id="edErr"></div>
+      <div class="row" style="margin-top:12px">
+        <span style="flex:1"></span>
+        <button type="button" id="edCancel">Cancel</button>
+        <button type="button" class="primary" id="edSave">Save</button>
+      </div>
+    </div>`;
+  const note = $("#edCoverNote"), img = $("#edCoverImg");
+  $("#edCancel").onclick = () => dlg.close();
+  $("#edCoverPick").onclick = () => $("#edCoverFile").click();
+  $("#edCoverRm").onclick = () => { cover = ""; img.removeAttribute("src"); note.textContent = "The cover will be removed."; };
+  $("#edCoverFile").onchange = ev => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    if (f.size > 12 * 2**20) { note.textContent = "That image is too large (12 MB max)."; return; }
+    const r = new FileReader();
+    r.onload = () => { cover = r.result; img.src = r.result; note.textContent = f.name; };
+    r.readAsDataURL(f);
+  };
+  $("#edSave").onclick = async () => {
+    const fields = {};
+    dlg.querySelectorAll("[data-f]").forEach(inp => {
+      const v = inp.value.trim();
+      if (one) { if (v !== String(info[inp.dataset.f] || "")) fields[inp.dataset.f] = v; }
+      else if (v !== "") fields[inp.dataset.f] = v;
+    });
+    const body = { paths, fields };
+    if (one && $("#edLyrics").value !== (info.lyrics || "")) body.lyrics = $("#edLyrics").value;
+    if (cover !== undefined) body.cover = cover;
+    if (!Object.keys(fields).length && body.lyrics === undefined && body.cover === undefined) { dlg.close(); return; }
+    if (one && "title" in fields && !fields.title) { $("#edErr").textContent = "A song needs a title."; return; }
+    $("#edSave").disabled = true;
+    $("#edErr").textContent = "";
+    try {
+      await api("/api/track/edit", { method: "POST", body: JSON.stringify(body) });
+      coverBust = Date.now();
+      dlg.close();
+      $("#trackDlg").close();
+      selected.clear();
+      await loadLibrary();
+    } catch (err) {
+      $("#edErr").textContent = err.message;
+      $("#edSave").disabled = false;
+    }
+  };
   dlg.showModal();
 }
 
@@ -1232,6 +1329,9 @@ document.addEventListener("click", async e => {
     return;
   }
   if (e.target.id === "selFill") { startCheck([...selected]); selected.clear(); renderLibrary(); return; }
+  if (e.target.id === "selEdit") { openEdit([...selected]); return; }
+  const eb = e.target.closest("[data-edit]");
+  if (eb) { openEdit([eb.dataset.edit]); return; }
   if (e.target.id === "fillBtn") { startCheck(null); return; }
   if (e.target.id === "selAdd" || e.target.id === "trkAdd") {
     const paths = e.target.id === "selAdd" ? [...selected] : [e.target.dataset.path];

@@ -48,6 +48,13 @@ class SongsIn(BaseModel):
     songs: list[dict]
 
 
+class EditIn(BaseModel):
+    paths: list[str]
+    fields: dict = {}
+    lyrics: str | None = None       # "" removes the lyrics
+    cover: str | None = None        # base64 image; "" removes the cover
+
+
 class PlaylistIn(BaseModel):
     name: str | None = None
     items: list[str] | None = None
@@ -147,6 +154,29 @@ def create(app_core: App) -> FastAPI:
             raise HTTPException(404)
         info = metadata.read_info(p)
         return info
+
+    @api.post("/api/track/edit")
+    def track_edit(body: EditIn):
+        """Hand-edit tags (and lyrics / cover) of one or more library songs."""
+        import base64
+        paths = [Path(p) for p in body.paths]
+        if not paths or any(not _in_library(p) for p in paths):
+            raise HTTPException(404, "Song not found in the library")
+        cover = None
+        if body.cover is not None:
+            try:
+                cover = base64.b64decode(body.cover.split(",", 1)[-1]) if body.cover else b""
+            except Exception:
+                raise HTTPException(400, "That image couldn't be read")
+            if cover and cover[:3] != b"\xff\xd8\xff" and cover[:8] != b"\x89PNG\r\n\x1a\n":
+                raise HTTPException(400, "Cover art must be a JPEG or PNG image")
+            if len(cover) > 12 * 2**20:
+                raise HTTPException(400, "That image is too large (12 MB max)")
+        try:
+            infos = core.edit_tracks([str(p) for p in paths], body.fields, body.lyrics, cover)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+        return {"edited": len(infos), "tracks": infos}
 
     @api.get("/api/audio")
     def audio(path: str):

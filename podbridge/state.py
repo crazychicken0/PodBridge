@@ -94,6 +94,10 @@ class State:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(_SCHEMA)
+        try:   # sig: what the library file looked like when its copy on the iPod was made
+            self.db.execute("ALTER TABLE links ADD COLUMN sig TEXT")
+        except sqlite3.OperationalError:
+            pass
         self.db.commit()
 
     # -------- generic
@@ -179,8 +183,27 @@ class State:
     def links(self, device: str) -> list[dict]:
         return self.q("SELECT * FROM links WHERE device=?", (device,))
 
-    def link(self, device: str, ipod_id: str, path: str, key: str):
-        self.x("INSERT OR REPLACE INTO links VALUES (?,?,?,?,?)", (device, str(ipod_id), path, key, time.time()))
+    def link(self, device: str, ipod_id: str, path: str, key: str, sig: str = ""):
+        self.x("INSERT OR REPLACE INTO links (device, ipod_id, path, key, linked, sig) VALUES (?,?,?,?,?,?)",
+               (device, str(ipod_id), path, key, time.time(), sig))
+
+    def set_link_sig(self, device: str, ipod_id: str, sig: str):
+        self.x("UPDATE links SET sig=? WHERE device=? AND ipod_id=?", (sig, device, str(ipod_id)))
+
+    def replace_ipod_item(self, device: str, old: str, new: str):
+        """An iPod item was re-created under a new id: keep the playlist snapshots in step so
+        the swap doesn't look like a playlist edit made on the iPod."""
+        old, new = str(old), str(new)
+        with self._lock:
+            rows = self.db.execute("SELECT playlist_id, ipod_items FROM playlist_links WHERE device=?",
+                                   (device,)).fetchall()
+            for r in rows:
+                items = json.loads(r["ipod_items"] or "[]")
+                if old in [str(i) for i in items]:
+                    items = [new if str(i) == old else i for i in items]
+                    self.db.execute("UPDATE playlist_links SET ipod_items=? WHERE device=? AND playlist_id=?",
+                                    (json.dumps(items), device, r["playlist_id"]))
+            self.db.commit()
 
     def unlink_ipod_ids(self, device: str, ids):
         with self._lock:

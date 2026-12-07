@@ -42,7 +42,15 @@ always syncs, run `install-startup.ps1` once.
   aren't checked again unless the file changes. You can also tick songs and choose *Check metadata* for just those.
   The store allows about one lookup every 3 seconds, so a first full check of ~300 songs takes 15–20 minutes;
   suggestions appear in the slideshow while it runs. Remixes, live takes and karaoke versions are never matched.
-  Changes go to the library files; copies already on the iPod keep their old tags for now.
+  Changes go to the library files, and the next sync updates the copies already on the iPod (see below).
+- **Editing metadata by hand**: open a song and choose **Edit metadata** to change its title, artist, album, album
+  artist, genre, year, track and disc numbers, lyrics and cover art (any field you empty is removed from the song).
+  Tick several songs and choose **Edit metadata** in the selection bar to set the same artist, album, genre, etc. on
+  all of them; only the fields you fill in change. Hand-edited songs aren't picked up by *Check metadata* again.
+- **Edits reach the iPod**: whenever a song's tags, lyrics or cover change in the library (by hand, by the review
+  slideshow or by the online fill), the next sync re-creates that song on the iPod: the old copy goes, the new one
+  takes its place in the same playlists and keeps its play count and rating. Songs on the iPod that already differ
+  from the library (edited before this existed) are brought up to date on the first sync.
 - **Playlists**: the Library's *Playlists* tab creates, renames, reorders (drag ⠿ or use ↑/↓) and deletes playlists.
   To add songs, tick them in *Songs* and choose *Add to playlist*, or use the button in a song's details.
   Playlists sync both ways with each iPod (nano 7G: SQLite library and iTunesCDB; nano 2G: iTunesDB):

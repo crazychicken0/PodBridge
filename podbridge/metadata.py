@@ -161,19 +161,34 @@ def get_cover(path: str | Path) -> bytes | None:
     return None
 
 
+def content_sig(path: str | Path) -> str:
+    """'mtime:size|hash': the hash covers every tag, the lyrics and the cover art, so a
+    file that was only touched (same tags) can be told from one that was edited."""
+    import hashlib
+    import json
+    path = Path(path)
+    st = path.stat()
+    info = read_info(path)
+    h = hashlib.md5(json.dumps([info[k] for k in FIELDS] + [info["lyrics"]]).encode("utf-8"))
+    h.update(get_cover(path) or b"")
+    return f"{st.st_mtime_ns}:{st.st_size}|{h.hexdigest()}"
+
+
 # ---------------------------------------------------------------- writing
 def _mime(data: bytes) -> str:
     return "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
 
 
 def write_tags(path: str | Path, fields: dict | None = None, *, cover: bytes | None = None,
-               lyrics: str | None = None, only_missing: bool = True) -> bool:
+               lyrics: str | None = None, only_missing: bool = True, allow_empty: bool = False) -> bool:
     """Write metadata into the file. With only_missing, existing values are kept.
 
-    Returns True if the file was changed.
+    With allow_empty, an empty value ("" or 0) removes that tag; likewise lyrics="" removes
+    the lyrics and cover=b"" removes the cover. Returns True if the file was changed.
     """
     path = Path(path)
-    fields = {k: v for k, v in (fields or {}).items() if k in FIELDS and v not in (None, "", 0)}
+    fields = {k: v for k, v in (fields or {}).items()
+              if k in FIELDS and v is not None and (allow_empty or v not in ("", 0))}
     cur = read_info(path)
     if only_missing:
         fields = {k: v for k, v in fields.items()
@@ -195,19 +210,38 @@ def write_tags(path: str | Path, fields: dict | None = None, *, cover: bytes | N
             simple = {"title": TIT2, "artist": TPE1, "album": TALB, "albumartist": TPE2, "genre": TCON}
             for k, frame in simple.items():
                 if k in fields:
-                    tags.setall(frame.__name__, [frame(encoding=3, text=str(fields[k]))])
+                    if fields[k] in ("", 0):
+                        tags.delall(frame.__name__)
+                    else:
+                        tags.setall(frame.__name__, [frame(encoding=3, text=str(fields[k]))])
             if "year" in fields:
-                tags.setall("TDRC", [TDRC(encoding=3, text=str(fields["year"]))])
+                tags.delall("TYER")
+                if fields["year"] in ("", 0):
+                    tags.delall("TDRC")
+                else:
+                    tags.setall("TDRC", [TDRC(encoding=3, text=str(fields["year"]))])
             if "track" in fields or "track_total" in fields:
                 t, tt = fields.get("track", cur["track"]), fields.get("track_total", cur["track_total"])
-                tags.setall("TRCK", [TRCK(encoding=3, text=f"{t}/{tt}" if tt else str(t))])
+                if not t and not tt:
+                    tags.delall("TRCK")
+                else:
+                    tags.setall("TRCK", [TRCK(encoding=3, text=f"{t}/{tt}" if tt else str(t))])
             if "disc" in fields or "disc_total" in fields:
                 d, dt = fields.get("disc", cur["disc"]), fields.get("disc_total", cur["disc_total"])
-                tags.setall("TPOS", [TPOS(encoding=3, text=f"{d}/{dt}" if dt else str(d))])
+                if not d and not dt:
+                    tags.delall("TPOS")
+                else:
+                    tags.setall("TPOS", [TPOS(encoding=3, text=f"{d}/{dt}" if dt else str(d))])
             if lyrics is not None:
-                tags.setall("USLT", [USLT(encoding=3, lang="eng", desc="", text=lyrics)])
+                if lyrics:
+                    tags.setall("USLT", [USLT(encoding=3, lang="eng", desc="", text=lyrics)])
+                else:
+                    tags.delall("USLT")
             if cover is not None:
-                tags.setall("APIC", [APIC(encoding=3, mime=_mime(cover), type=3, desc="Cover", data=cover)])
+                if cover:
+                    tags.setall("APIC", [APIC(encoding=3, mime=_mime(cover), type=3, desc="Cover", data=cover)])
+                else:
+                    tags.delall("APIC")
             tags.save(path, v2_version=3)   # ID3v2.3: what iPods/iTunes read most reliably
         elif ext in (".m4a", ".m4p", ".mp4", ".aac", ".m4b"):
             f = MP4(path)
@@ -218,20 +252,40 @@ def write_tags(path: str | Path, fields: dict | None = None, *, cover: bytes | N
                  "genre": "\xa9gen"}
             for k, atom in m.items():
                 if k in fields:
-                    t[atom] = [str(fields[k])]
+                    if fields[k] in ("", 0):
+                        t.pop(atom, None)
+                    else:
+                        t[atom] = [str(fields[k])]
             if "year" in fields:
-                t["\xa9day"] = [str(fields["year"])]
+                if fields["year"] in ("", 0):
+                    t.pop("\xa9day", None)
+                else:
+                    t["\xa9day"] = [str(fields["year"])]
             if "track" in fields or "track_total" in fields:
-                t["trkn"] = [(int(fields.get("track", cur["track"]) or 0),
-                              int(fields.get("track_total", cur["track_total"]) or 0))]
+                a, b = (int(fields.get("track", cur["track"]) or 0),
+                        int(fields.get("track_total", cur["track_total"]) or 0))
+                if a or b:
+                    t["trkn"] = [(a, b)]
+                else:
+                    t.pop("trkn", None)
             if "disc" in fields or "disc_total" in fields:
-                t["disk"] = [(int(fields.get("disc", cur["disc"]) or 0),
-                              int(fields.get("disc_total", cur["disc_total"]) or 0))]
+                a, b = (int(fields.get("disc", cur["disc"]) or 0),
+                        int(fields.get("disc_total", cur["disc_total"]) or 0))
+                if a or b:
+                    t["disk"] = [(a, b)]
+                else:
+                    t.pop("disk", None)
             if lyrics is not None:
-                t["\xa9lyr"] = [lyrics]
+                if lyrics:
+                    t["\xa9lyr"] = [lyrics]
+                else:
+                    t.pop("\xa9lyr", None)
             if cover is not None:
-                fmt = MP4Cover.FORMAT_PNG if _mime(cover) == "image/png" else MP4Cover.FORMAT_JPEG
-                t["covr"] = [MP4Cover(cover, imageformat=fmt)]
+                if cover:
+                    fmt = MP4Cover.FORMAT_PNG if _mime(cover) == "image/png" else MP4Cover.FORMAT_JPEG
+                    t["covr"] = [MP4Cover(cover, imageformat=fmt)]
+                else:
+                    t.pop("covr", None)
             f.save()
         else:
             f = mutagen.File(path)
@@ -245,18 +299,29 @@ def write_tags(path: str | Path, fields: dict | None = None, *, cover: bytes | N
                  "disc": "discnumber", "disc_total": "disctotal"}
             for k, key in m.items():
                 if k in fields:
-                    t[key] = [str(fields[k])]
+                    if fields[k] in ("", 0):
+                        if key in t:
+                            del t[key]
+                    else:
+                        t[key] = [str(fields[k])]
             if lyrics is not None:
-                t["lyrics"] = [lyrics]
+                if lyrics:
+                    t["lyrics"] = [lyrics]
+                elif "lyrics" in t:
+                    del t["lyrics"]
             if cover is not None:
-                pic = Picture()
-                pic.type, pic.mime, pic.data = 3, _mime(cover), cover
                 if isinstance(f, FLAC):
                     f.clear_pictures()
-                    f.add_picture(pic)
-                else:
-                    import base64
-                    t["metadata_block_picture"] = [base64.b64encode(pic.write()).decode()]
+                elif "metadata_block_picture" in t:
+                    del t["metadata_block_picture"]
+                if cover:
+                    pic = Picture()
+                    pic.type, pic.mime, pic.data = 3, _mime(cover), cover
+                    if isinstance(f, FLAC):
+                        f.add_picture(pic)
+                    else:
+                        import base64
+                        t["metadata_block_picture"] = [base64.b64encode(pic.write()).decode()]
             f.save()
         return True
     except Exception as e:
