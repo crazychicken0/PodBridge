@@ -15,7 +15,7 @@ Every sync then writes what the app lists: the iPod's songs and playlists, and a
 file with what happened to the changes.
 
 Files, in <iPod>/Data/PodBridge/, UTF-8, tab-separated, header line first. The app's
-side is NanoSpotify's nano/common/pbc_data.h; keep the two in step.
+side is common/pbc_data.h in the PodBridge-Companion repository; keep the two in step.
 
   changes.tsv    #PodBridge changes 1                        (written by the app)
                  remove \t path \t title \t artist

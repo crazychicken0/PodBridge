@@ -99,7 +99,7 @@ always syncs, run `install-startup.ps1` once.
   iPod, so install what you trust. PodBridge doesn't flash firmware: NanoApps itself (a custom firmware, installed
   with iTunes or Apple Devices, plus four folders on the iPod) must already be set up; the tab links the
   [guide](https://github.com/nfzerox/NanoApps#download-and-install-nanoapps) and shows whether each connected iPod has it.
-- **PodBridge Companion (nano 7G, NanoApps)**: a NanoApp from [NanoSpotify](https://github.com/crazychicken0/NanoSpotify),
+- **PodBridge Companion (nano 7G, NanoApps)**: a NanoApp from [PodBridge-Companion](https://github.com/crazychicken0/PodBridge-Companion),
   listed as "PodBridge" on the iPod's Home Screen. It never touches the iPod's databases: it lets you remove songs, edit
   their details and rename or delete playlists on the iPod itself, and writes those changes to a list in
   `Data/PodBridge/` on the iPod. The next sync applies them like changes made in PodBridge: removed songs come off the
