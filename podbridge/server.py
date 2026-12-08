@@ -339,6 +339,34 @@ def create(app_core: App) -> FastAPI:
         return {"apps": out, "ipods": ipods, "ipod_apps": ipod_apps, "guide": nanoapps.GUIDE,
                 "categories": nanoapps.CATEGORIES}
 
+    @api.get("/api/app-update")
+    def app_update():
+        """Is there a newer PodBridge on GitHub?"""
+        from . import selfupdate
+        info = selfupdate.check()
+        if not info or info["sha"] == config.load().get("app_update_skipped"):
+            return {"show": False}
+        return {"show": True, **info}
+
+    @api.post("/api/app-update/skip")
+    def app_update_skip(body: dict):
+        config.save({"app_update_skipped": str(body.get("sha") or "")})
+        return {"ok": True}
+
+    @api.post("/api/app-update/apply")
+    def app_update_apply():
+        from . import selfupdate
+        if core.sync.progress["running"]:
+            raise HTTPException(409, "Wait for the sync to finish first.")
+        try:
+            rev = selfupdate.apply()
+        except Exception as e:
+            log.exception("update failed")
+            raise HTTPException(500, str(e))
+        log.info("PodBridge updated to %s; restarting", rev)
+        selfupdate.restart(core)
+        return {"ok": True, "rev": rev}
+
     @api.get("/api/companion-promo")
     def companion_promo():
         """Offer the PodBridge Companion app: NanoApps is on a connected nano 7G, the Companion isn't."""

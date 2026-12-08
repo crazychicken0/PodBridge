@@ -41,6 +41,7 @@ DEFAULTS = {
     "jellyfin_server_transcode": True,  # let the server shrink movies before download
     "companion_promo_hidden": False,    # "Don't show this again" on the Companion app offer
     "companion_update_skipped": "",     # release tag the user chose to skip
+    "app_update_skipped": "",           # PodBridge commit the user chose to skip
 }
 
 _lock = threading.Lock()
