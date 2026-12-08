@@ -39,6 +39,7 @@ DEFAULTS = {
     "jellyfin_api_key": "",       # Jellyfin Dashboard -> API Keys
     "jellyfin_user": "",          # whose library to browse (blank = first user)
     "jellyfin_server_transcode": True,  # let the server shrink movies before download
+    "companion_promo_hidden": False,    # "Don't show this again" on the Companion app offer
 }
 
 _lock = threading.Lock()

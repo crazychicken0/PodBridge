@@ -271,6 +271,28 @@ def nanoapps_present(root: Path) -> bool:
     return (root / "Apps").is_dir() and (root / "Library").is_dir()
 
 
+COMPANION_REPO = "https://github.com/crazychicken0/PodBridge-Companion"
+COMPANION_ZIP = COMPANION_REPO + "/releases/latest/download/PodBridge-Companion.zip"
+COMPANION_BUNDLE = "PodBridge.nanoapp"
+
+
+def companion_installed(root: Path) -> bool:
+    return any(b.lower() in (COMPANION_BUNDLE.lower(), "podbridge companion.nanoapp")
+               for b in installed_bundles(root))
+
+
+def install_companion(root: Path) -> list[str]:
+    """Download the latest PodBridge Companion release and copy it onto the iPod."""
+    data, _ = _get(COMPANION_ZIP, raw=True, limit=MAX_PACKAGE)
+    with tempfile.TemporaryDirectory() as t:
+        z = Path(t) / "companion.zip"
+        z.write_bytes(data)
+        pkg = Path(t) / "pkg"
+        extract(z, pkg)
+        pl, _skipped = plan(pkg)
+        return install(root, {"dir": t, "plan": pl})
+
+
 def installed_bundles(root: Path) -> list[str]:
     d = root / "Apps"
     if not d.is_dir():

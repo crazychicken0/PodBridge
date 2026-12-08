@@ -380,6 +380,18 @@ button.danger { color: var(--bad); }
     <div id="revBody"></div>
   </div>
 </dialog>
+<dialog id="promoDlg">
+  <div style="padding:18px;max-width:420px">
+    <h3 style="margin:0 0 8px">Try the PodBridge Companion app</h3>
+    <p id="promoText" class="muted" style="margin:0 0 14px"></p>
+    <div id="promoErr" class="err" hidden></div>
+    <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
+      <button id="promoNever">Don't show this again</button>
+      <button id="promoLater">Not now</button>
+      <button id="promoGo" class="primary">Install on iPod</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="trackDlg"></dialog>
 <dialog id="editDlg"></dialog>
 <dialog id="videoDlg"></dialog>
@@ -1551,6 +1563,40 @@ async function saveSettings() {
   libVersion = -1;
 }
 $("#saveSet").onclick = saveSettings;
+
+// ---- offer the Companion app when NanoApps is on the iPod and the Companion isn't
+let promoAsked = false, promoSerial = "";
+async function checkPromo() {
+  if (promoAsked || $("#promoDlg").open) return;
+  let p; try { p = await api("/api/companion-promo"); } catch { return; }
+  if (!p.show) return;
+  promoAsked = true;                     // once per page load unless they pick "Not now" and reload
+  promoSerial = p.serial;
+  $("#promoText").innerHTML = `${esc(p.name)} has NanoApps. The <a href="${esc(p.url)}" target="_blank" rel="noopener">PodBridge Companion</a> ` +
+    `app lets you browse your songs and playlists on the iPod and edit titles, artists, ratings and playlists there; ` +
+    `the changes come back to your library at the next sync.`;
+  $("#promoErr").hidden = true;
+  $("#promoGo").hidden = $("#promoNever").hidden = false; $("#promoLater").textContent = "Not now";
+  $("#promoGo").disabled = false; $("#promoGo").textContent = "Install on iPod";
+  $("#promoDlg").showModal();
+}
+$("#promoLater").onclick = () => $("#promoDlg").close();
+$("#promoNever").onclick = async () => {
+  await api("/api/companion-promo/hide", { method: "POST" }).catch(() => {});
+  $("#promoDlg").close();
+};
+$("#promoGo").onclick = async () => {
+  const b = $("#promoGo"); b.disabled = true; b.textContent = "Installing…"; $("#promoErr").hidden = true;
+  try {
+    await api("/api/companion-promo/install", { method: "POST", body: JSON.stringify({ serial: promoSerial }) });
+    $("#promoText").textContent = "Installed. Eject the iPod, then open PodBridge from the NanoApps home screen.";
+    $("#promoGo").hidden = $("#promoNever").hidden = true; $("#promoLater").textContent = "Close";
+  } catch (e) {
+    $("#promoErr").textContent = e.message; $("#promoErr").hidden = false;
+    b.disabled = false; b.textContent = "Try again";
+  }
+};
+checkPromo(); setInterval(checkPromo, 5000);
 
 refreshStatus(); refreshQueue(); refreshVideoJobs(); loadPlaylists(); refreshFill();
 setInterval(refreshStatus, 1500);

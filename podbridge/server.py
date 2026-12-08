@@ -339,6 +339,39 @@ def create(app_core: App) -> FastAPI:
         return {"apps": out, "ipods": ipods, "ipod_apps": ipod_apps, "guide": nanoapps.GUIDE,
                 "categories": nanoapps.CATEGORIES}
 
+    @api.get("/api/companion-promo")
+    def companion_promo():
+        """Offer the PodBridge Companion app: NanoApps is on a connected nano 7G, the Companion isn't."""
+        from . import nanoapps
+        from .devices import NANO7
+        if config.load().get("companion_promo_hidden"):
+            return {"show": False}
+        for i in core.ipods.values():
+            if i.kind == NANO7 and nanoapps.nanoapps_present(i.root) and not nanoapps.companion_installed(i.root):
+                return {"show": True, "name": i.name, "serial": i.serial, "url": nanoapps.COMPANION_REPO}
+        return {"show": False}
+
+    @api.post("/api/companion-promo/hide")
+    def companion_promo_hide():
+        config.save({"companion_promo_hidden": True})
+        return {"ok": True}
+
+    @api.post("/api/companion-promo/install")
+    def companion_promo_install(body: dict):
+        from . import nanoapps
+        if core.sync.progress["running"]:
+            raise HTTPException(409, "Wait for the sync to finish first.")
+        info = next((i for i in core.ipods.values() if i.serial == body.get("serial")), None)
+        if info is None:
+            raise HTTPException(404, "That iPod isn't connected.")
+        try:
+            nanoapps.install_companion(info.root)
+        except Exception as e:
+            log.exception("companion install failed")
+            raise HTTPException(502, f"Couldn't install the Companion app: {e}")
+        log.info("PodBridge Companion installed on %s", info.name)
+        return {"ok": True}
+
     @api.post("/api/ipod-apps/uninstall")
     def ipod_app_uninstall(body: IpodAppIn):
         """Delete an app from the iPod right now (apps that didn't come from PodBridge)."""
