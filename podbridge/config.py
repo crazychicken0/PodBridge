@@ -42,6 +42,8 @@ DEFAULTS = {
     "companion_promo_hidden": False,    # "Don't show this again" on the Companion app offer
     "companion_update_skipped": "",     # release tag the user chose to skip
     "app_update_skipped": "",           # PodBridge commit the user chose to skip
+    "update_branch": "main",            # which GitHub branch PodBridge updates from: "main" or "dev"
+    "update_check_minutes": 60,         # how often to look for updates; 0 = only when asked
 }
 
 _lock = threading.Lock()

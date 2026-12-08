@@ -394,7 +394,7 @@ button.danger { color: var(--bad); }
 </dialog>
 <dialog id="updDlg">
   <div style="padding:18px;max-width:440px">
-    <h3 style="margin:0 0 8px">A PodBridge update is available</h3>
+    <h3 id="updTitle" style="margin:0 0 8px">A PodBridge update is available</h3>
     <div id="updText" class="muted" style="margin:0 0 14px"></div>
     <div id="updErr" class="err" hidden></div>
     <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
@@ -440,6 +440,25 @@ button.danger { color: var(--bad); }
     <input type="text" id="s_jellyfin_user" style="margin:4px 0 8px">
     <label class="chk"><input type="checkbox" id="s_jellyfin_server_transcode"> Let the server shrink videos before downloading (much smaller downloads)</label>
     <div class="row small"><button type="button" id="jfTest">Test connection</button><span id="jfTestMsg" class="muted"></span></div>
+    <h4 style="margin:16px 0 6px">Updates</h4>
+    <div class="row small" style="gap:8px;margin-bottom:6px">
+      <label class="muted" for="s_update_branch">Update from</label>
+      <select id="s_update_branch">
+        <option value="main">main (stable)</option>
+        <option value="dev">dev (newest, may be unfinished)</option>
+      </select>
+    </div>
+    <div class="row small" style="gap:8px;margin-bottom:6px">
+      <label class="muted" for="s_update_check_minutes">Check for updates</label>
+      <select id="s_update_check_minutes">
+        <option value="15">every 15 minutes</option>
+        <option value="60">every hour</option>
+        <option value="360">every 6 hours</option>
+        <option value="1440">every day</option>
+        <option value="0">only when I click the button</option>
+      </select>
+    </div>
+    <div class="row small"><button type="button" id="updCheck">Check for updates</button><span id="updCheckMsg" class="muted"></span></div>
     <div class="row" style="justify-content:flex-end;margin-top:14px">
       <button value="cancel">Cancel</button>
       <button class="primary" id="saveSet" value="ok">Save</button>
@@ -1554,7 +1573,10 @@ $("#settingsBtn").onclick = async () => {
                    "jellyfin_server_transcode", "sync_playlists"]) $("#s_" + k).checked = !!s[k];
   for (const k of ["jellyfin_url", "jellyfin_api_key", "jellyfin_user"]) $("#s_" + k).value = s[k] || "";
   $("#s_guid").value = Object.entries(s.firewire_guid_overrides || {}).map(([k, v]) => `${k}=${v}`).join(", ");
-  $("#jfTestMsg").textContent = "";
+  $("#s_update_branch").value = s.update_branch || "main";
+  $("#s_update_check_minutes").value = String(s.update_check_minutes ?? 60);
+  settingsBranch = $("#s_update_branch").value;
+  $("#jfTestMsg").textContent = ""; $("#updCheckMsg").textContent = "";
   $("#setDlg").showModal();
 };
 async function saveSettings() {
@@ -1571,8 +1593,10 @@ async function saveSettings() {
     sync_playlists: $("#s_sync_playlists").checked,
     jellyfin_url: $("#s_jellyfin_url").value.trim(), jellyfin_api_key: $("#s_jellyfin_api_key").value.trim(),
     jellyfin_user: $("#s_jellyfin_user").value.trim(),
+    update_branch: $("#s_update_branch").value, update_check_minutes: Number($("#s_update_check_minutes").value),
     firewire_guid_overrides: g }) });
   libVersion = -1;
+  if ($("#s_update_branch").value !== settingsBranch) runUpdateCheck();   // new branch: look right away
 }
 $("#saveSet").onclick = saveSettings;
 
@@ -1616,28 +1640,51 @@ $("#promoGo").onclick = async () => {
 checkPromo(); setInterval(checkPromo, 5000);
 
 // ---- PodBridge itself: a newer version on GitHub
-let updAsked = false, updSha = "";
+let updAsked = false, updSha = "", settingsBranch = "main";
+function showUpdate(u) {
+  updAsked = true; updSha = u.sha;
+  $("#updTitle").textContent = u.switch ? `Switch PodBridge to the ${u.switch} branch` : "A PodBridge update is available";
+  $("#updText").innerHTML = (u.switch ? `This will switch PodBridge to the <b>${esc(u.switch)}</b> branch on GitHub. ` : "") +
+    (u.commits.length ? `GitHub has ${u.count} newer change${u.count === 1 ? "" : "s"}:` +
+      `<ul style="margin:6px 0 0;padding-left:18px">${u.commits.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : "");
+  $("#updGo").textContent = u.switch ? "Switch and restart" : "Update and restart";
+  $("#updGo").hidden = $("#updSkip").hidden = $("#updLater").hidden = false;
+  $("#updErr").hidden = true;
+  $("#updGo").disabled = false;
+  $("#updDlg").showModal();
+}
 async function checkUpdate() {
   if (updAsked || $("#updDlg").open || $("#promoDlg").open) return;
   let u; try { u = await api("/api/app-update"); } catch { return; }
-  if (!u.show) return;
-  updAsked = true; updSha = u.sha;
-  $("#updText").innerHTML = `GitHub has ${u.count} newer change${u.count === 1 ? "" : "s"}:` +
-    `<ul style="margin:6px 0 0;padding-left:18px">${u.commits.map(c => `<li>${esc(c)}</li>`).join("")}</ul>`;
-  $("#updErr").hidden = true;
-  $("#updGo").disabled = false; $("#updGo").textContent = "Update and restart";
-  $("#updDlg").showModal();
+  if (u.show) showUpdate(u);
 }
+async function runUpdateCheck() {
+  const msg = $("#updCheckMsg"), btn = $("#updCheck");
+  msg.textContent = "Checking…"; btn.disabled = true;
+  try {
+    const r = await api("/api/updates/check", { method: "POST" });
+    const parts = [];
+    if (r.error) parts.push(r.error);
+    else if (r.app) parts.push(r.app.switch ? `The ${r.app.switch} branch is available.` : "A PodBridge update is available.");
+    else parts.push(`PodBridge is up to date (${r.branch}, ${r.rev}).`);
+    if (r.companion) parts.push("The Companion app on the iPod can be updated.");
+    msg.textContent = parts.join(" ");
+    if (r.app && !$("#updDlg").open) { $("#setDlg").close(); showUpdate(r.app); }
+    if (r.companion) { promoAsked = false; if (!$("#setDlg").open) checkPromo(); }
+  } catch (e) { msg.textContent = e.message; }
+  btn.disabled = false;
+}
+$("#updCheck").onclick = runUpdateCheck;
 $("#updLater").onclick = () => $("#updDlg").close();
 $("#updSkip").onclick = async () => {
   await api("/api/app-update/skip", { method: "POST", body: JSON.stringify({ sha: updSha }) }).catch(() => {});
   $("#updDlg").close();
 };
 $("#updGo").onclick = async () => {
-  const b = $("#updGo"); b.disabled = true; b.textContent = "Updating…"; $("#updErr").hidden = true;
+  const b = $("#updGo"); b.disabled = true; b.textContent = "Working…"; $("#updErr").hidden = true;
   try {
     await api("/api/app-update/apply", { method: "POST" });
-    $("#updText").textContent = "Updated. PodBridge is restarting; this page will reload in a few seconds.";
+    $("#updText").textContent = "Done. PodBridge is restarting; this page will reload in a few seconds.";
     $("#updGo").hidden = $("#updSkip").hidden = $("#updLater").hidden = true;
     setTimeout(function wait() { fetch("/api/status").then(r => r.ok ? location.reload() : 0).catch(() => setTimeout(wait, 1500)); }, 6000);
   } catch (e) {

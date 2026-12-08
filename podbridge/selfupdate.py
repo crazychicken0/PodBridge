@@ -1,5 +1,6 @@
 """Updating PodBridge itself: PodBridge is run from a git clone of its GitHub repository, so an
-update is "GitHub's main branch is ahead of the commit I'm running", applied with `git pull`."""
+update is "the chosen branch on GitHub (main, or dev for testing) is ahead of the commit I'm running",
+applied with a fast-forward merge."""
 from __future__ import annotations
 
 import json
@@ -12,13 +13,15 @@ import time
 import urllib.request
 from pathlib import Path
 
+from . import config
+
 log = logging.getLogger("podbridge.selfupdate")
 
 REPO = "crazychicken0/PodBridge"
-BRANCH = "main"
+BRANCHES = ("main", "dev")
 ROOT = Path(__file__).resolve().parent.parent
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-_cache: dict = {"at": 0.0, "info": None}
+_cache: dict = {"at": 0.0, "info": None, "error": "", "branch": ""}
 
 
 def _git(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
@@ -40,49 +43,100 @@ def is_clone() -> bool:
         return False
 
 
+def _settings() -> tuple[str, int]:
+    cfg = config.load()
+    branch = cfg.get("update_branch")
+    try:
+        minutes = max(0, int(cfg.get("update_check_minutes", 60)))
+    except (TypeError, ValueError):
+        minutes = 60
+    return (branch if branch in BRANCHES else "main"), minutes
+
+
+def current_branch() -> str:
+    return _git("branch", "--show-current").stdout.strip()
+
+
+def last_check() -> dict:
+    return {"checked_at": _cache["at"], "error": _cache["error"], "branch": _cache["branch"],
+            "current": current_branch() if is_clone() else "", "rev": _git("rev-parse", "--short", "HEAD").stdout.strip()}
+
+
 def check(force: bool = False) -> dict | None:
-    """{"sha", "short", "commits": [messages]} when GitHub's main is ahead of this checkout, else None.
-    Cached for an hour; None if offline, not a git clone, or the local commits aren't on GitHub."""
-    if not force and time.time() - _cache["at"] < 3600:
+    """What an update would bring: {"sha", "short", "commits": [messages], "count", "switch": branch or ""}
+    when the chosen branch on GitHub is ahead of (or isn't) the branch this checkout is on, else None.
+    Looks at GitHub at most every `update_check_minutes` (0 = only when asked); None if offline,
+    not a git clone, or the local commits aren't on GitHub."""
+    branch, minutes = _settings()
+    stale = (_cache["branch"] != branch
+             or (minutes > 0 and time.time() - _cache["at"] >= minutes * 60))
+    if not (force or stale):
         return _cache["info"]
-    _cache["at"] = time.time()
-    _cache["info"] = None
+    _cache.update(at=time.time(), info=None, error="", branch=branch)
     try:
         if not is_clone():
+            _cache["error"] = "PodBridge isn't running from a git clone, so it can't update itself."
             return None
         local = _git("rev-parse", "HEAD").stdout.strip()
-        cmp = _gh(f"/compare/{local}...{BRANCH}")
-        if cmp.get("status") == "ahead":
-            commits = cmp.get("commits") or []
-            sha = commits[-1]["sha"] if commits else ""
-            _cache["info"] = {"sha": sha, "short": sha[:7],
-                              "commits": [(c["commit"]["message"].splitlines() or [""])[0]
-                                          for c in reversed(commits)][:6],
-                              "count": cmp.get("ahead_by", len(commits))}
-    except Exception as e:                      # offline, rate limited, local commit unknown to GitHub...
+        tip = _gh(f"/commits/{branch}")["sha"]
+        if tip == local:
+            return None
+        switch = branch if current_branch() != branch else ""
+        commits, count = [], 0
+        try:
+            cmp = _gh(f"/compare/{local}...{branch}")
+            if cmp.get("status") == "ahead":
+                commits = [(c["commit"]["message"].splitlines() or [""])[0] for c in reversed(cmp.get("commits") or [])]
+                count = cmp.get("ahead_by", len(commits))
+        except Exception:
+            pass                                  # e.g. local commits GitHub doesn't know
+        if not commits and not switch:
+            return None
+        _cache["info"] = {"sha": tip, "short": tip[:7], "commits": commits[:6], "count": count, "switch": switch}
+    except Exception as e:                      # offline, rate limited...
+        _cache["error"] = f"Couldn't reach GitHub: {e}"
         log.info("couldn't check for a PodBridge update: %s", e)
     return _cache["info"]
 
 
 def apply() -> str:
-    """Fast-forward this checkout to GitHub's main and update dependencies. Raises with a readable
-    message if that isn't possible (local changes, diverged history, no network)."""
+    """Bring this checkout to the chosen branch's latest commit (switching branch if needed) and update
+    dependencies. Raises with a readable message if that isn't possible (local changes, diverged
+    history, no network)."""
+    branch, _ = _settings()
     dirty = _git("status", "--porcelain", "--untracked-files=no").stdout.strip()
     if dirty:
         raise RuntimeError("PodBridge's folder has changes that aren't committed, so it can't be updated "
                            "automatically. Commit or discard them, or run `git pull` yourself.")
-    r = _git("pull", "--ff-only", "origin", BRANCH, timeout=180)
-    if r.returncode != 0:
-        raise RuntimeError("git pull failed: " + (r.stderr.strip() or r.stdout.strip())[-400:])
+    cur = current_branch()
+
+    def run(*args, timeout=180):
+        r = _git(*args, timeout=timeout)
+        if r.returncode != 0:
+            raise RuntimeError(f"git {args[0]} failed: " + (r.stderr.strip() or r.stdout.strip())[-400:])
+
+    run("fetch", "origin", branch)
+    if cur == branch:
+        run("merge", "--ff-only", f"origin/{branch}")
+    else:
+        try:
+            if _git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0:
+                run("switch", branch)
+                run("merge", "--ff-only", f"origin/{branch}")
+            else:
+                run("switch", "-c", branch, "--track", f"origin/{branch}")
+        except Exception:
+            if cur:
+                _git("switch", cur)               # put things back as they were
+            raise
     req = ROOT / "requirements.txt"
     if req.exists():
         p = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(req)], capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=600, creationflags=_NO_WINDOW)
         if p.returncode != 0:
             log.warning("pip install after update failed: %s", p.stderr.strip()[-300:])
-    _cache.update(at=0.0, info=None)
+    _cache.update(at=0.0, info=None, error="")
     return _git("rev-parse", "--short", "HEAD").stdout.strip()
-
 
 def restart(core) -> None:
     """Start a fresh PodBridge in a moment (once this one has released its port), then quit."""

@@ -348,6 +348,22 @@ def create(app_core: App) -> FastAPI:
             return {"show": False}
         return {"show": True, **info}
 
+    @api.post("/api/updates/check")
+    def updates_check():
+        """The "Check for updates" button: look at GitHub right now (PodBridge and the Companion app)."""
+        from . import nanoapps, selfupdate
+        from .devices import NANO7
+        info = selfupdate.check(force=True)
+        out = {"app": info, **selfupdate.last_check(), "companion": ""}
+        try:
+            nanoapps.companion_latest(force=True)
+            for i in core.ipods.values():
+                if i.kind == NANO7 and nanoapps.companion_installed(i.root):
+                    out["companion"] = nanoapps.companion_update_available(i.root) or ""
+        except Exception as e:
+            log.info("companion check failed: %s", e)
+        return out
+
     @api.post("/api/app-update/skip")
     def app_update_skip(body: dict):
         config.save({"app_update_skipped": str(body.get("sha") or "")})
@@ -381,7 +397,7 @@ def create(app_core: App) -> FastAPI:
                 if not cfg.get("companion_promo_hidden"):
                     return base | {"kind": "install"}
             else:
-                tag = nanoapps.companion_update_available(i.root)
+                tag = nanoapps.companion_update_available(i.root, int(cfg.get("update_check_minutes", 60) or 0))
                 if tag and tag != cfg.get("companion_update_skipped"):
                     return base | {"kind": "update", "tag": tag}
         return {"show": False}

@@ -296,10 +296,10 @@ def install_companion(root: Path) -> list[str]:
 _latest: dict = {"at": 0.0, "tag": "", "hash": ""}
 
 
-def companion_latest() -> tuple[str, str]:
-    """(release tag, sha1 of its app.hbapp) of the newest GitHub release, cached for an hour.
-    ("", "") if GitHub can't be reached."""
-    if time.time() - _latest["at"] < 3600:
+def companion_latest(minutes: int = 60, force: bool = False) -> tuple[str, str]:
+    """(release tag, sha1 of its app.hbapp) of the newest GitHub release, re-checked every `minutes`
+    (0 = only when forced). ("", "") if GitHub can't be reached."""
+    if not force and (minutes == 0 or (_latest["at"] and time.time() - _latest["at"] < minutes * 60)):
         return _latest["tag"], _latest["hash"]
     _latest["at"] = time.time()          # also throttles retries after a failure
     try:
@@ -316,9 +316,9 @@ def companion_latest() -> tuple[str, str]:
     return _latest["tag"], _latest["hash"]
 
 
-def companion_update_available(root: Path) -> str:
+def companion_update_available(root: Path, minutes: int = 60, force: bool = False) -> str:
     """The newest release's tag if the Companion on the iPod differs from it, else ''."""
-    tag, h = companion_latest()
+    tag, h = companion_latest(minutes, force)
     if not h:
         return ""
     for b in installed_bundles(root):
