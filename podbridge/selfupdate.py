@@ -57,8 +57,7 @@ def _previous_head() -> str:
 
 
 def whats_new(seen: str) -> dict | None:
-    """The changes since the commit whose changelog was last shown: {"from", "to", "entries": [{"short",
-    "title", "note"}]}. With nothing remembered yet, uses the commit before the last update (reflog).
+    """The changes since the commit whose changelog was last shown: {"to", "entries": [commit titles]}. With nothing remembered yet, uses the commit before the last update (reflog).
     None if there is nothing new (or this isn't a git clone)."""
     try:
         if not is_clone():
@@ -69,16 +68,8 @@ def whats_new(seen: str) -> dict | None:
             return {"to": now, "entries": []}
         if _git("merge-base", "--is-ancestor", base, now).returncode != 0:
             return {"to": now, "entries": []}        # branch switch / rewound: nothing sensible to list
-        raw = _git("log", "--format=%x1e%h%x1f%s%x1f%b", "-n", "40", f"{base}..{now}").stdout
-        entries = []
-        for rec in raw.split("\x1e"):
-            parts = rec.split("\x1f")
-            if len(parts) < 3 or not parts[1].strip():
-                continue
-            para = parts[2].strip().split("\n\n")[0]          # the first paragraph of the commit message body
-            note = " ".join(l.strip() for l in para.splitlines() if not l.lower().startswith("co-authored-by"))
-            entries.append({"short": parts[0].strip(), "title": parts[1].strip(), "note": note})
-        return {"from": base[:7], "to": now, "entries": entries}
+        titles = _git("log", "--format=%s", "-n", "40", f"{base}..{now}").stdout.splitlines()
+        return {"to": now, "entries": [t.strip() for t in titles if t.strip()]}
     except Exception as e:
         log.info("couldn't build the changelog: %s", e)
         return None

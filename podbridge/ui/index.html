@@ -393,13 +393,10 @@ button.danger { color: var(--bad); }
   </div>
 </dialog>
 <dialog id="newDlg">
-  <div style="padding:18px;max-width:480px">
-    <h3 style="margin:0 0 4px">What's new in PodBridge</h3>
-    <div id="newSub" class="small muted" style="margin-bottom:10px"></div>
-    <div id="newList" style="max-height:50vh;overflow:auto"></div>
-    <div class="row" style="justify-content:flex-end;margin-top:14px">
-      <button class="primary" id="newClose">Got it</button>
-    </div>
+  <div style="padding:22px 26px;width:min(440px,80vw);box-sizing:border-box;text-align:center">
+    <h3 style="margin:0 0 14px">What's new in PodBridge</h3>
+    <ul id="newList" style="margin:0 0 20px;padding:0 0 0 20px;text-align:left;max-height:50vh;overflow:auto;line-height:1.5"></ul>
+    <button class="primary" id="newClose" style="min-width:110px">Got it</button>
   </div>
 </dialog>
 <dialog id="updDlg">
@@ -1710,10 +1707,7 @@ async function showChangelog() {
   let c; try { c = await api("/api/changelog"); } catch { return; }
   if (!c.show) return;
   newTo = c.to;
-  $("#newSub").textContent = `${c.entries.length} change${c.entries.length === 1 ? "" : "s"} since ${c.from}`;
-  $("#newList").innerHTML = c.entries.map(e =>
-    `<div style="margin:0 0 10px"><b>${esc(e.title)}</b>` +
-    (e.note ? `<div class="small muted">${esc(e.note)}</div>` : "") + `</div>`).join("");
+  $("#newList").innerHTML = c.entries.map(t => `<li>${esc(t)}</li>`).join("");
   $("#newDlg").showModal();
 }
 $("#newClose").onclick = async () => {
