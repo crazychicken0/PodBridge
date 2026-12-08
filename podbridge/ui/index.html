@@ -392,6 +392,16 @@ button.danger { color: var(--bad); }
     </div>
   </div>
 </dialog>
+<dialog id="newDlg">
+  <div style="padding:18px;max-width:480px">
+    <h3 style="margin:0 0 4px">What's new in PodBridge</h3>
+    <div id="newSub" class="small muted" style="margin-bottom:10px"></div>
+    <div id="newList" style="max-height:50vh;overflow:auto"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button class="primary" id="newClose">Got it</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="updDlg">
   <div style="padding:18px;max-width:440px">
     <h3 id="updTitle" style="margin:0 0 8px">A PodBridge update is available</h3>
@@ -1693,6 +1703,24 @@ $("#updGo").onclick = async () => {
   }
 };
 setTimeout(checkUpdate, 3000); setInterval(checkUpdate, 60000);
+
+// ---- "What's new": once after each update
+let newTo = "";
+async function showChangelog() {
+  let c; try { c = await api("/api/changelog"); } catch { return; }
+  if (!c.show) return;
+  newTo = c.to;
+  $("#newSub").textContent = `${c.entries.length} change${c.entries.length === 1 ? "" : "s"} since ${c.from}`;
+  $("#newList").innerHTML = c.entries.map(e =>
+    `<div style="margin:0 0 10px"><b>${esc(e.title)}</b>` +
+    (e.note ? `<div class="small muted">${esc(e.note)}</div>` : "") + `</div>`).join("");
+  $("#newDlg").showModal();
+}
+$("#newClose").onclick = async () => {
+  await api("/api/changelog/seen", { method: "POST", body: JSON.stringify({ to: newTo }) }).catch(() => {});
+  $("#newDlg").close();
+};
+showChangelog();
 
 refreshStatus(); refreshQueue(); refreshVideoJobs(); loadPlaylists(); refreshFill();
 setInterval(refreshStatus, 1500);

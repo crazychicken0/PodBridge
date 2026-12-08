@@ -348,6 +348,25 @@ def create(app_core: App) -> FastAPI:
             return {"show": False}
         return {"show": True, **info}
 
+    @api.get("/api/changelog")
+    def changelog():
+        """What changed since the last time the "What's new" popup was shown (once per update)."""
+        from . import selfupdate
+        info = selfupdate.whats_new(config.load().get("changelog_seen_rev") or "")
+        if info is None:
+            return {"show": False}
+        if not info["entries"]:
+            config.save({"changelog_seen_rev": info["to"]})   # nothing to tell (new install, branch switch)
+            return {"show": False}
+        return {"show": True, **info}
+
+    @api.post("/api/changelog/seen")
+    def changelog_seen(body: dict):
+        rev = str(body.get("to") or "")
+        if rev:
+            config.save({"changelog_seen_rev": rev})
+        return {"ok": True}
+
     @api.post("/api/updates/check")
     def updates_check():
         """The "Check for updates" button: look at GitHub right now (PodBridge and the Companion app)."""
