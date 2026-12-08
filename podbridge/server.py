@@ -344,16 +344,24 @@ def create(app_core: App) -> FastAPI:
         """Offer the PodBridge Companion app: NanoApps is on a connected nano 7G, the Companion isn't."""
         from . import nanoapps
         from .devices import NANO7
-        if config.load().get("companion_promo_hidden"):
-            return {"show": False}
+        cfg = config.load()
         for i in core.ipods.values():
-            if i.kind == NANO7 and nanoapps.nanoapps_present(i.root) and not nanoapps.companion_installed(i.root):
-                return {"show": True, "name": i.name, "serial": i.serial, "url": nanoapps.COMPANION_REPO}
+            if i.kind != NANO7 or not nanoapps.nanoapps_present(i.root):
+                continue
+            base = {"show": True, "name": i.name, "serial": i.serial, "url": nanoapps.COMPANION_REPO}
+            if not nanoapps.companion_installed(i.root):
+                if not cfg.get("companion_promo_hidden"):
+                    return base | {"kind": "install"}
+            else:
+                tag = nanoapps.companion_update_available(i.root)
+                if tag and tag != cfg.get("companion_update_skipped"):
+                    return base | {"kind": "update", "tag": tag}
         return {"show": False}
 
     @api.post("/api/companion-promo/hide")
-    def companion_promo_hide():
-        config.save({"companion_promo_hidden": True})
+    def companion_promo_hide(body: dict | None = None):
+        tag = (body or {}).get("skip_update")
+        config.save({"companion_update_skipped": str(tag)} if tag else {"companion_promo_hidden": True})
         return {"ok": True}
 
     @api.post("/api/companion-promo/install")

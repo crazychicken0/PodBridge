@@ -293,6 +293,45 @@ def install_companion(root: Path) -> list[str]:
         return install(root, {"dir": t, "plan": pl})
 
 
+_latest: dict = {"at": 0.0, "tag": "", "hash": ""}
+
+
+def companion_latest() -> tuple[str, str]:
+    """(release tag, sha1 of its app.hbapp) of the newest GitHub release, cached for an hour.
+    ("", "") if GitHub can't be reached."""
+    if time.time() - _latest["at"] < 3600:
+        return _latest["tag"], _latest["hash"]
+    _latest["at"] = time.time()          # also throttles retries after a failure
+    try:
+        rel = _get("https://api.github.com/repos/crazychicken0/PodBridge-Companion/releases/latest")
+        data, _ = _get(COMPANION_ZIP, raw=True, limit=MAX_PACKAGE)
+        with tempfile.TemporaryDirectory() as t:
+            z = Path(t) / "c.zip"
+            z.write_bytes(data)
+            extract(z, Path(t) / "pkg")
+            app = next((Path(t) / "pkg").rglob("app.hbapp"))
+            _latest.update(tag=rel.get("tag_name") or "", hash=hashlib.sha1(app.read_bytes()).hexdigest())
+    except Exception as e:
+        log.info("couldn't check for a Companion update: %s", e)
+    return _latest["tag"], _latest["hash"]
+
+
+def companion_update_available(root: Path) -> str:
+    """The newest release's tag if the Companion on the iPod differs from it, else ''."""
+    tag, h = companion_latest()
+    if not h:
+        return ""
+    for b in installed_bundles(root):
+        if b.lower() in (COMPANION_BUNDLE.lower(), "podbridge companion.nanoapp"):
+            f = root / "Apps" / b / "app.hbapp"
+            try:
+                if hashlib.sha1(f.read_bytes()).hexdigest() != h:
+                    return tag or "new"
+            except OSError:
+                return ""
+    return ""
+
+
 def installed_bundles(root: Path) -> list[str]:
     d = root / "Apps"
     if not d.is_dir():
