@@ -78,6 +78,12 @@ td.right button { padding: 3px 8px; font-size: 12px; }
 dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 0;
   width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
 dialog::backdrop { background: rgba(0,0,0,.45); }
+/* "What's new": as wide as its widest line, everything centered on that */
+#newDlg { width: fit-content; min-width: 280px; max-width: calc(100vw - 32px); }
+#newDlg .newbox { display: flex; flex-direction: column; align-items: center; padding: 24px 32px; }
+#newDlg h3 { margin: 0 0 14px; text-align: center; }
+#newDlg ul { margin: 0 0 22px; padding-left: 20px; text-align: left; line-height: 1.5; max-height: 50vh; overflow: auto; }
+#newDlg button { min-width: 110px; }
 .dlg { display: grid; grid-template-columns: 180px 1fr; gap: 16px; padding: 18px; }
 @media (max-width: 560px) { .dlg { grid-template-columns: 1fr; } }
 .dlg img { width: 180px; height: 180px; object-fit: cover; border-radius: 8px; background: var(--line); }
@@ -393,10 +399,10 @@ button.danger { color: var(--bad); }
   </div>
 </dialog>
 <dialog id="newDlg">
-  <div style="padding:22px 26px;width:min(440px,80vw);box-sizing:border-box;text-align:center">
-    <h3 style="margin:0 0 14px">What's new in PodBridge</h3>
-    <ul id="newList" style="margin:0 0 20px;padding:0 0 0 20px;text-align:left;max-height:50vh;overflow:auto;line-height:1.5"></ul>
-    <button class="primary" id="newClose" style="min-width:110px">Got it</button>
+  <div class="newbox">
+    <h3>What's new in PodBridge</h3>
+    <ul id="newList"></ul>
+    <button class="primary" id="newClose">Got it</button>
   </div>
 </dialog>
 <dialog id="updDlg">
