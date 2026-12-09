@@ -69,6 +69,11 @@ CREATE TABLE IF NOT EXISTS meta_reviews (
     path TEXT PRIMARY KEY, mtime REAL, size INTEGER, decision TEXT, at REAL
 );
 
+-- Same idea for the title cleanup: songs whose title and artist were looked at.
+CREATE TABLE IF NOT EXISTS title_reviews (
+    path TEXT PRIMARY KEY, mtime REAL, size INTEGER, decision TEXT, at REAL
+);
+
 -- Library files the user removed from an iPod: deleted there at the next sync and
 -- never sent to that iPod again (until they're put back).
 CREATE TABLE IF NOT EXISTS ipod_exclusions (
@@ -349,6 +354,21 @@ class State:
             return
         self.x("INSERT OR REPLACE INTO meta_reviews VALUES (?,?,?,?,?)",
                (path, st.st_mtime, st.st_size, decision, time.time()))
+
+    def mark_title_reviewed(self, path: str, decision: str):
+        import os
+        try:
+            st = os.stat(path)
+        except OSError:
+            return
+        self.x("INSERT OR REPLACE INTO title_reviews VALUES (?,?,?,?,?)",
+               (path, st.st_mtime, st.st_size, decision, time.time()))
+
+    def untitled_checked_tracks(self) -> list[dict]:
+        """Library songs whose title hasn't been looked at, or that changed on disk since."""
+        return self.q("""SELECT t.* FROM tracks t LEFT JOIN title_reviews r ON r.path = t.path
+                         WHERE r.path IS NULL OR ABS(r.mtime - t.mtime) > 0.001 OR r.size <> t.size
+                         ORDER BY t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.disc, t.track""")
 
     def unreviewed_tracks(self) -> list[dict]:
         """Library songs never checked, or changed on disk since they were."""

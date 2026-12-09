@@ -845,6 +845,21 @@ def create(app_core: App) -> FastAPI:
         except RuntimeError as e:
             raise HTTPException(409, str(e))
 
+    @api.post("/api/review/cleanup")
+    def review_cleanup(body: PlaylistIn | None = None):
+        try:
+            return core.cleanup_titles((body.items or None) if body else None)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+
+    @api.get("/api/cleanup/info")
+    def cleanup_info():
+        from . import cleanup
+        cfg = config.load()
+        av = cleanup.models()
+        return {"ollama": bool(av), "models": av, "model": cleanup.pick_model(av) if cfg.get("cleanup_use_llm", True) else "",
+                "unchecked": len(core.state.untitled_checked_tracks())}
+
     @api.post("/api/review/stop")
     def review_stop():
         core.review["stop"] = True

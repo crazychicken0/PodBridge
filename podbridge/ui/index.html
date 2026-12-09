@@ -396,6 +396,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
       <span style="flex:1"></span>
       <input type="search" id="search" placeholder="Search title, artist, album">
       <button id="fillBtn" title="Check songs for missing cover art, year or lyrics and wrong album or artist names">Check metadata</button>
+      <button id="cleanBtn" title="Find song titles and artists with extra clutter like “Official Video”, “[From …]” or the artist's name in front, and suggest cleaner ones">Clean up titles</button>
       <button id="revBtn" class="primary" hidden>Review changes</button>
       <button id="openLib">Open folder</button>
     </div>
@@ -408,6 +409,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
       <select id="selPl"></select>
       <button class="primary" id="selAdd">Add to playlist</button>
       <button id="selFill">Check metadata</button>
+      <button id="selClean">Clean up titles</button>
       <button id="selEdit">Edit metadata</button>
       <button id="selRm">Remove from iPod</button>
       <button id="selBack" hidden>Put back on iPod</button>
@@ -607,6 +609,13 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <label class="chk"><input type="checkbox" id="s_pull_from_ipod"> Copy songs that are only on the iPod to the library</label>
     <label class="chk"><input type="checkbox" id="s_fetch_missing_metadata"> Fill in missing cover art, lyrics and year online (LRCLIB, iTunes Search)</label>
     <label class="chk"><input type="checkbox" id="s_sync_playlists"> Sync playlists both ways</label>
+    <h4 style="margin:14px 0 4px">Title cleanup</h4>
+    <label class="chk"><input type="checkbox" id="s_cleanup_use_llm"> Ask a local AI model (Ollama) about parts the rules can't judge, like “[From …]” tags</label>
+    <div class="row small" style="gap:8px;margin-top:4px">
+      <label class="muted" for="s_cleanup_model">Model</label>
+      <select id="s_cleanup_model"></select>
+    </div>
+    <div class="small muted" id="cleanupModelNote" style="margin-top:4px"></div>
     <label class="small muted" style="display:block;margin-top:10px">FireWire GUID override (only if the nano 7G isn't recognised): <code>E=000A27001234ABCD</code></label>
     <input type="text" id="s_guid" placeholder="drive letter = 16 hex digits" style="margin-top:4px">
     </div>
@@ -1323,7 +1332,9 @@ async function refreshFill() {
   try { f = await api("/api/review"); } catch { return; }
   rv.status = f;
   $("#fillBtn").disabled = f.running || !f.unchecked;
-  $("#fillBtn").textContent = f.running ? "Checking…" : `Check metadata${f.unchecked ? ` (${f.unchecked})` : ""}`;
+  $("#cleanBtn").disabled = f.running;
+  $("#fillBtn").textContent = f.running && f.job !== "cleanup" ? "Checking…" : `Check metadata${f.unchecked ? ` (${f.unchecked})` : ""}`;
+  $("#cleanBtn").textContent = f.running && f.job === "cleanup" ? "Cleaning up…" : "Clean up titles";
   $("#fillBtn").title = f.unchecked
     ? `${f.unchecked} song(s) haven't been checked yet: look for missing cover art, year or lyrics and wrong album or artist names`
     : "Every song has been checked. Tick songs and choose “Check metadata” to check them again.";
@@ -1333,12 +1344,22 @@ async function refreshFill() {
   $("#fillStop").hidden = !f.running;
   if (f.running) {
     $("#fillProg").style.width = (f.total ? f.done / f.total * 100 : 0) + "%";
-    $("#fillText").textContent = `Checking ${f.done}/${f.total}${f.current ? " · " + f.current : ""} · ${f.pending} to review`;
+    $("#fillText").textContent = `${f.job === "cleanup" ? "Cleaning up titles" : "Checking"} ${f.done}/${f.total}${f.current ? " · " + f.current : ""} · ${f.pending} to review`;
   }
   if ($("#revDlg").open) {
     $("#revScan").textContent = f.running ? `still checking: ${f.done}/${f.total}` : "";
     if (f.pending !== rv.lastPending) loadReview(false);
   }
+}
+
+async function startCleanup(paths) {
+  try {
+    const f = await api("/api/review/cleanup", { method: "POST", body: JSON.stringify(paths ? { items: paths } : {}) });
+    if (!f.total && !f.pending) { alert("Every song's title has already been looked at. Tick songs and choose “Clean up titles” to check them again."); return; }
+    rv.status = f;
+    await loadReview(true);
+  } catch (err) { alert(err.message); }
+  refreshFill();
 }
 
 async function startCheck(paths) {
@@ -1397,7 +1418,8 @@ function renderReview() {
       <div class="rv-song">
         <h4>${esc(c.title)}</h4>
         <div class="muted">${esc(c.artist) || "<i>no artist</i>"}${c.album ? " · " + esc(c.album) : ""}${c.year ? " · " + c.year : ""}</div>
-        ${it.match ? `<div class="small muted" style="margin-top:8px">Matched in the iTunes Store:<br>${esc(it.match)}</div>`
+        ${it.kind === "cleanup" ? `<div class="small muted" style="margin-top:8px">Title cleanup: ${esc(it.note)}</div>`
+          : it.match ? `<div class="small muted" style="margin-top:8px">Matched in ${esc(it.source || "the iTunes Store")}:<br>${esc(it.match)}</div>`
                    : `<div class="small muted" style="margin-top:8px">Lyrics from LRCLIB</div>`}
       </div>
     </div>
@@ -1656,6 +1678,8 @@ document.addEventListener("click", async e => {
     return;
   }
   if (e.target.id === "selFill") { startCheck([...selected]); selected.clear(); renderLibrary(); return; }
+  if (e.target.id === "selClean") { startCleanup([...selected]); selected.clear(); renderLibrary(); return; }
+  if (e.target.id === "cleanBtn") { startCleanup(null); return; }
   if (e.target.id === "selEdit") { openEdit([...selected]); return; }
   const eb = e.target.closest("[data-edit]");
   if (eb) { openEdit([eb.dataset.edit]); return; }
@@ -1963,6 +1987,15 @@ $("#settingsBtn").onclick = async () => {
   $("#s_update_branch").value = s.update_branch || "main";
   $("#s_update_check_minutes").value = String(s.update_check_minutes ?? 60);
   $("#s_cookies_browser").value = s.cookies_browser || "";
+  $("#s_cleanup_use_llm").checked = s.cleanup_use_llm !== false;
+  api("/api/cleanup/info").then(ci => {
+    $("#s_cleanup_model").innerHTML = `<option value="">Best installed${ci.model ? " (" + esc(ci.model) + ")" : ""}</option>` +
+      ci.models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+    $("#s_cleanup_model").value = s.cleanup_model || "";
+    $("#cleanupModelNote").textContent = ci.ollama
+      ? (/tinyllama/i.test(s.cleanup_model || "") ? "TinyLlama is very small and often keeps clutter; a 3B model or bigger (llama3.2, qwen3) judges much better." : "")
+      : "Ollama isn't running, so only the built-in rules are used.";
+  }).catch(() => {});
   $("#s_theme").value = savedTheme;
   settingsBranch = $("#s_update_branch").value;
   $("#jfTestMsg").textContent = ""; $("#updCheckMsg").textContent = ""; $("#purgeMsg").textContent = ""; showCookies();
@@ -1986,6 +2019,7 @@ async function saveSettings() {
     jellyfin_user: $("#s_jellyfin_user").value.trim(),
     update_branch: $("#s_update_branch").value, update_check_minutes: Number($("#s_update_check_minutes").value),
     cookies_browser: $("#s_cookies_browser").value, theme: $("#s_theme").value,
+    cleanup_use_llm: $("#s_cleanup_use_llm").checked, cleanup_model: $("#s_cleanup_model").value,
     firewire_guid_overrides: g }) });
   libVersion = -1;
   if ($("#s_update_branch").value !== settingsBranch) runUpdateCheck();   // new branch: look right away

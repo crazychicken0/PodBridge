@@ -193,9 +193,9 @@ class App:
             rows = [t for t in self.state.all_tracks() if t["path"] in want]
         else:
             rows = self.state.unreviewed_tracks()
-        queued = {p["path"] for p in r["items"]}
+        queued = {p["path"] for p in r["items"] if p.get("kind") != "cleanup"}
         rows = [t for t in rows if t["path"] not in queued]
-        r.update(running=True, done=0, total=len(rows), current="", stop=False, checked=0)
+        r.update(running=True, done=0, total=len(rows), current="", stop=False, checked=0, job="metadata")
 
         def go():
             from . import metadata
@@ -223,10 +223,62 @@ class App:
         threading.Thread(target=go, name="metadata-check", daemon=True).start()
         return self.review_status()
 
+    def cleanup_titles(self, paths: list[str] | None = None) -> dict:
+        """Look for website clutter in song titles and artists ("Official Video", "[From ...]", "Artist - "
+        in front of the title) and queue what it finds in the same review as the metadata check.
+        Without `paths`: every song whose title hasn't been looked at yet."""
+        from . import cleanup, config
+        r = self.review
+        if r["running"]:
+            raise RuntimeError("A metadata check is already running")
+        if paths:
+            want = set(paths)
+            rows = [t for t in self.state.all_tracks() if t["path"] in want]
+        else:
+            rows = self.state.untitled_checked_tracks()
+        queued = {p["path"] for p in r["items"] if p.get("kind") == "cleanup"}
+        rows = [t for t in rows if t["path"] not in queued]
+        cfg = config.load()
+        model = cleanup.pick_model() if cfg.get("cleanup_use_llm", True) else ""
+        r.update(running=True, done=0, total=len(rows), current="", stop=False, checked=0, job="cleanup",
+                 model=model)
+
+        def go():
+            from . import metadata
+            try:
+                for t in rows:
+                    if r["stop"]:
+                        break
+                    r["current"] = f"{t['artist']} - {t['title']}"
+                    try:
+                        s = cleanup.suggest(t["title"], t["artist"], model=model)
+                        if s["changes"]:
+                            info = metadata.read_info(t["path"])
+                            cur = {k: info[k] for k in ("title", "artist", "album", "albumartist", "genre", "year",
+                                                         "track", "track_total", "disc", "disc_total", "has_cover")}
+                            cur["has_lyrics"] = bool(info["lyrics"])
+                            r["next_id"] += 1
+                            r["items"].append({"id": r["next_id"], "path": t["path"], "kind": "cleanup",
+                                               "current": cur, "changes": s["changes"], "cover": None,
+                                               "lyrics": None, "match": "", "note": s["note"]})
+                        else:
+                            self.state.mark_title_reviewed(t["path"], "ok")
+                    except Exception as e:
+                        log.warning("title cleanup failed for %s: %s", t["path"], e)
+                    r["done"] += 1
+                    r["checked"] += 1
+                log.info("Title cleanup: %d song(s) checked, %d to review", r["checked"], len(r["items"]))
+            finally:
+                r["running"] = False
+                r["current"] = ""
+
+        threading.Thread(target=go, name="title-cleanup", daemon=True).start()
+        return self.review_status()
+
     def review_status(self) -> dict:
         r = self.review
         return {k: r[k] for k in ("running", "done", "total", "current", "applied", "kept")} | {
-            "pending": len(r["items"])}
+            "pending": len(r["items"]), "job": r.get("job", "metadata")}
 
     def review_items(self) -> list[dict]:
         out = []
@@ -235,7 +287,8 @@ class App:
             out.append({"id": it["id"], "path": it["path"], "match": it["match"], "current": c,
                         "changes": {k: {"old": c.get(k), "new": v} for k, v in it["changes"].items()},
                         "cover": bool(it["cover"]), "lyrics": (it["lyrics"] or "")[:600],
-                        "has_lyrics": bool(it["lyrics"])})
+                        "has_lyrics": bool(it["lyrics"]), "note": it.get("note", ""), "source": it.get("source", ""),
+                        "kind": it.get("kind", "metadata")})
         return out
 
     def review_cover(self, item_id: int) -> bytes | None:
@@ -272,7 +325,10 @@ class App:
             r["applied"] += 1
         else:
             r["kept"] += 1
-        self.state.mark_reviewed(str(p), action)
+        if it.get("kind") == "cleanup":
+            self.state.mark_title_reviewed(str(p), action)
+        else:
+            self.state.mark_reviewed(str(p), action)
         r["items"].remove(it)
         return self.review_status()
 
