@@ -387,6 +387,24 @@ button.danger { color: var(--bad); }
     <div id="revBody"></div>
   </div>
 </dialog>
+<dialog id="songDlg">
+  <div style="padding:18px;max-width:440px">
+    <h3 style="margin:0 0 10px">Is this the right song?</h3>
+    <div class="row" style="gap:12px;align-items:flex-start;margin-bottom:12px">
+      <img id="songDlgCover" alt="" style="width:96px;height:96px;border-radius:6px;object-fit:cover;background:var(--panel2,#222)">
+      <div style="min-width:0">
+        <div id="songDlgTitle" style="font-weight:600;word-break:break-word"></div>
+        <div id="songDlgArtist" class="muted"></div>
+        <div id="songDlgMeta" class="small muted" style="margin-top:4px"></div>
+      </div>
+    </div>
+    <div class="small muted" style="margin-bottom:14px">Downtify finds the audio on YouTube Music, so it can occasionally pick a different version. Check the song in the Songs tab after it downloads, and delete it if it's wrong.</div>
+    <div class="row" style="justify-content:flex-end;gap:8px">
+      <button id="songDlgNo">Cancel</button>
+      <button id="songDlgYes" class="primary">Download</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="plDlg">
   <div style="padding:18px;max-width:440px">
     <h3 id="plDlgTitle" style="margin:0 0 8px">Playlist</h3>
@@ -585,6 +603,18 @@ async function refreshStatus() {
   if (s.library.version !== libVersion) { libVersion = s.library.version; loadLibrary(); loadPlaylists(); }
 }
 
+// A short, readable reason for a failed download (yt-dlp's raw messages are walls of text).
+function errorText(msg) {
+  msg = String(msg || "");
+  if (/not a bot|sign in to confirm/i.test(msg)) return "YouTube blocked the download. Add cookies in Settings → Downloads.";
+  if (/age|confirm your age/i.test(msg) && /restrict|verify/i.test(msg)) return "Age-restricted: add cookies in Settings → Downloads.";
+  if (/video unavailable|not available|private video|removed/i.test(msg)) return "That audio isn't available on YouTube.";
+  if (/ffmpeg/i.test(msg)) return "ffmpeg problem: " + msg.replace(/^Error:\s*/i, "").slice(0, 160);
+  if (/429|too many requests/i.test(msg)) return "YouTube is rate-limiting this PC. Try again later.";
+  const clean = msg.replace(/^Error:\s*/i, "").replace(/^ERROR:\s*(\[\w+\]\s*\S+:\s*)?/i, "").split("\n")[0].trim();
+  return clean ? clean.slice(0, 200) : "The download failed with no details. See downtify.log in your PodBridge folder.";
+}
+
 async function refreshQueue() {
   let q = [];
   try { q = await api("/api/queue"); } catch {}
@@ -594,9 +624,9 @@ async function refreshQueue() {
     <div class="q">
       ${j.cover ? `<img src="${esc(j.cover)}" alt="">` : `<img alt="">`}
       <div class="t"><div>${esc(j.title)}</div><div class="small muted">${esc(j.artist)}</div></div>
-      <div class="small ${j.status === "error" ? "err" : "muted"}" title="${esc(j.message)}">
-        ${j.status === "downloading" ? Math.round(j.progress) + "%" : esc(j.status)}${j.status === "error" && /not a bot|cookies/i.test(j.message)
-          ? `<div>YouTube blocked it. Add cookies in Settings.</div>` : ""}</div>
+      <div class="small ${j.status === "error" ? "err" : "muted"}" title="${esc(j.message)}" style="max-width:55%;text-align:right">
+        ${j.status === "downloading" ? Math.round(j.progress) + "%" : esc(j.status)}${j.status === "error"
+          ? `<div style="word-break:break-word">${esc(errorText(j.message))}</div>` : ""}</div>
     </div>`).join("") + (done ? `<div class="small muted" style="padding-top:6px">${done} finished</div>` : "");
 }
 
@@ -1594,6 +1624,7 @@ $("#dlForm").addEventListener("submit", async e => {
   try {
     const info = await api("/api/resolve?url=" + encodeURIComponent(url));
     let add_playlist = false;
+    if (info.song && !(await confirmSong(info.song))) { $("#dlMsg").textContent = ""; $("#dlBtn").disabled = false; return; }
     if (info.kind === "playlist") {
       const choice = await askPlaylist(info);
       if (!choice) { $("#dlMsg").textContent = ""; $("#dlBtn").disabled = false; return; }
@@ -1610,6 +1641,22 @@ $("#dlForm").addEventListener("submit", async e => {
   $("#dlBtn").disabled = false;
   refreshQueue();
 });
+
+// A pasted song link: show what it is before downloading, in case Downtify found the wrong song.
+function confirmSong(s) {
+  const dlg = $("#songDlg"), m = Math.floor(s.duration / 60), sec = String(s.duration % 60).padStart(2, "0");
+  $("#songDlgCover").src = s.cover || "";
+  $("#songDlgTitle").textContent = s.title + (s.explicit ? " 🅴" : "");
+  $("#songDlgArtist").textContent = s.artists;
+  $("#songDlgMeta").textContent = [s.album, s.year, s.duration ? `${m}:${sec}` : ""].filter(Boolean).join(" · ");
+  return new Promise(resolve => {
+    let ok = false;
+    $("#songDlgYes").onclick = () => { ok = true; dlg.close(); };
+    $("#songDlgNo").onclick = () => dlg.close();
+    dlg.addEventListener("close", () => resolve(ok), { once: true });
+    dlg.showModal();
+  });
+}
 
 // A pasted playlist link: download just the songs, or also keep the playlist in PodBridge.
 function askPlaylist(info) {

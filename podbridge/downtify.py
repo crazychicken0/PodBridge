@@ -190,8 +190,15 @@ class Downtify:
     def preview(self, url: str) -> dict:
         """What a link points to (song / album / playlist), without downloading anything."""
         info = self.resolve(url)
-        return {"kind": info.get("kind") or "", "name": info.get("name") or "",
-                "count": len(info.get("tracks") or [])}
+        out = {"kind": info.get("kind") or "", "name": info.get("name") or "",
+               "count": len(info.get("tracks") or [])}
+        if out["count"] == 1:
+            s = info["tracks"][0]
+            out["song"] = {"title": s.get("name") or "", "artists": ", ".join(s.get("artists") or []),
+                           "album": s.get("album_name") or "", "cover": s.get("cover_url") or "",
+                           "year": s.get("year") or "", "duration": int(s.get("duration") or 0),
+                           "explicit": bool(s.get("explicit")), "url": s.get("url") or ""}
+        return out
 
     # YouTube sometimes answers "Sign in to confirm you're not a bot" and refuses the audio download;
     # a cookies.txt from a signed-in browser makes Downtify's requests look like yours.
