@@ -498,6 +498,17 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <div id="srBody" class="eps"></div>
   </div>
 </dialog>
+<dialog id="checkDlg">
+  <div style="padding:18px;max-width:420px">
+    <h3 style="margin:0 0 10px">Check metadata</h3>
+    <div class="small muted" style="margin-bottom:14px">Looks for missing cover art, year and lyrics and for wrong album or artist names, using the iTunes Store, then Deezer, then MusicBrainz, plus LRCLIB for lyrics. Nothing changes until you approve it.</div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button id="checkNew" class="primary"></button>
+      <button id="checkAll"></button>
+      <button id="checkCancel">Cancel</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="revDlg">
   <div style="padding:18px">
     <div class="row" style="margin-bottom:12px">
@@ -1331,23 +1342,22 @@ async function refreshFill() {
   let f;
   try { f = await api("/api/review"); } catch { return; }
   rv.status = f;
-  $("#fillBtn").disabled = f.running || !f.unchecked;
+  $("#fillBtn").disabled = f.running || !f.total_songs;
   $("#cleanBtn").disabled = f.running;
   $("#fillBtn").textContent = f.running && f.job !== "cleanup" ? "Checking…" : `Check metadata${f.unchecked ? ` (${f.unchecked})` : ""}`;
   $("#cleanBtn").textContent = f.running && f.job === "cleanup" ? "Cleaning up…" : "Clean up titles";
-  $("#fillBtn").title = f.unchecked
-    ? `${f.unchecked} song(s) haven't been checked yet: look for missing cover art, year or lyrics and wrong album or artist names`
-    : "Every song has been checked. Tick songs and choose “Check metadata” to check them again.";
+  $("#fillBtn").title = `${f.unchecked} new song(s) haven't been checked yet; you can also recheck all ${f.total_songs}`;
   $("#revBtn").hidden = !f.pending;
   $("#revBtn").textContent = `Review ${f.pending} change${f.pending === 1 ? "" : "s"}`;
   $("#fillBar").hidden = !f.running;
   $("#fillStop").hidden = !f.running;
   if (f.running) {
     $("#fillProg").style.width = (f.total ? f.done / f.total * 100 : 0) + "%";
-    $("#fillText").textContent = `${f.job === "cleanup" ? "Cleaning up titles" : "Checking"} ${f.done}/${f.total}${f.current ? " · " + f.current : ""} · ${f.pending} to review`;
+    $("#fillText").textContent = `${f.job === "cleanup" ? "Cleaning up titles" : "Checking"} ${f.done}/${f.total}${f.current ? " · " + f.current : ""}${f.step ? " (" + f.step + ")" : ""} · ${f.pending} to review`;
   }
   if ($("#revDlg").open) {
-    $("#revScan").textContent = f.running ? `still checking: ${f.done}/${f.total}` : "";
+    $("#revScan").textContent = f.running
+      ? `${f.job === "cleanup" ? "Cleaning up" : "Checking"} ${f.done}/${f.total}: ${f.current || "…"}${f.step ? " · " + f.step : ""}` : "";
     if (f.pending !== rv.lastPending) loadReview(false);
   }
 }
@@ -1362,9 +1372,20 @@ async function startCleanup(paths) {
   refreshFill();
 }
 
-async function startCheck(paths) {
+function askCheck() {
+  const f = rv.status || {};
+  $("#checkNew").textContent = `Only new songs (${f.unchecked || 0})`;
+  $("#checkNew").disabled = !f.unchecked;
+  $("#checkAll").textContent = `Recheck all songs (${f.total_songs || 0})`;
+  $("#checkDlg").showModal();
+}
+$("#checkNew").onclick = () => { $("#checkDlg").close(); startCheck(null); };
+$("#checkAll").onclick = () => { $("#checkDlg").close(); startCheck(null, true); };
+$("#checkCancel").onclick = () => $("#checkDlg").close();
+
+async function startCheck(paths, recheck = false) {
   try {
-    const f = await api("/api/review/check", { method: "POST", body: JSON.stringify(paths ? { items: paths } : {}) });
+    const f = await api("/api/review/check" + (recheck ? "?recheck=true" : ""), { method: "POST", body: JSON.stringify(paths ? { items: paths } : {}) });
     if (!f.total && !f.pending) { alert("Nothing to check."); return; }
     rv.status = f;
     await loadReview(true);
@@ -1419,8 +1440,10 @@ function renderReview() {
         <h4>${esc(c.title)}</h4>
         <div class="muted">${esc(c.artist) || "<i>no artist</i>"}${c.album ? " · " + esc(c.album) : ""}${c.year ? " · " + c.year : ""}</div>
         ${it.kind === "cleanup" ? `<div class="small muted" style="margin-top:8px">Title cleanup: ${esc(it.note)}</div>`
-          : it.match ? `<div class="small muted" style="margin-top:8px">Matched in ${esc(it.source || "the iTunes Store")}:<br>${esc(it.match)}</div>`
-                   : `<div class="small muted" style="margin-top:8px">Lyrics from LRCLIB</div>`}
+          : `<div class="small muted" style="margin-top:8px">${[
+              it.match ? `Matched in ${esc(it.source || "the iTunes Store")}:<br>${esc(it.match)}` : "",
+              it.cover && it.match ? `Cover art from ${esc(it.source)}` : it.cover ? "Cover art from the song's folder" : "",
+              it.has_lyrics ? `Lyrics from ${esc(it.lyrics_source || "LRCLIB")}` : ""].filter(Boolean).join("<br>")}</div>`}
       </div>
     </div>
     <table class="rv-tbl"><tbody>${rows.join("")}</tbody></table>
@@ -1683,7 +1706,7 @@ document.addEventListener("click", async e => {
   if (e.target.id === "selEdit") { openEdit([...selected]); return; }
   const eb = e.target.closest("[data-edit]");
   if (eb) { openEdit([eb.dataset.edit]); return; }
-  if (e.target.id === "fillBtn") { startCheck(null); return; }
+  if (e.target.id === "fillBtn") { askCheck(); return; }
   if (e.target.id === "selAdd" || e.target.id === "trkAdd") {
     const paths = e.target.id === "selAdd" ? [...selected] : [e.target.dataset.path];
     const plId = e.target.id === "selAdd" ? $("#selPl").value : $("#trkPl").value;

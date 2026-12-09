@@ -597,7 +597,7 @@ def _album_exists(artist: str, album: str) -> bool:
                for x in res)
 
 
-def suggest(path: str | Path, *, want_lyrics: bool = True) -> dict:
+def suggest(path: str | Path, *, want_lyrics: bool = True, progress=None) -> dict:
     """Compare a song's tags with the iTunes Store listing (and LRCLIB for lyrics) and
     return proposed changes for the user to review:
       {"current": {...}, "changes": {field: new}, "cover": bytes|None, "lyrics": str|None,
@@ -620,6 +620,8 @@ def suggest(path: str | Path, *, want_lyrics: bool = True) -> dict:
                           ("MusicBrainz", musicbrainz_search)):
         if not info["artist"]:
             break
+        if progress:
+            progress(f"searching {source}")
         cands = fetch(f"{info['artist']} {info['title']}")
         ok = [r for r in cands
               if _title_close(r.get("trackName", ""), info["title"])
@@ -683,8 +685,14 @@ def suggest(path: str | Path, *, want_lyrics: bool = True) -> dict:
         out["cover"] = _folder_cover(path)
     if want_lyrics and not info["lyrics"]:
         a = ch.get("artist", info["artist"])
-        out["lyrics"] = _sidecar_lyrics(path) or lookup_lyrics(a, info["title"], ch.get("album", info["album"]),
-                                                               info["duration_ms"]) or None
+        out["lyrics"] = _sidecar_lyrics(path) or None
+        out["lyrics_source"] = "a .lrc/.txt file next to the song" if out["lyrics"] else ""
+        if not out["lyrics"]:
+            if progress:
+                progress("looking for lyrics on LRCLIB")
+            out["lyrics"] = lookup_lyrics(a, info["title"], ch.get("album", info["album"]),
+                                          info["duration_ms"]) or None
+            out["lyrics_source"] = "LRCLIB" if out["lyrics"] else ""
     return out
 
 

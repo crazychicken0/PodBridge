@@ -836,12 +836,13 @@ def create(app_core: App) -> FastAPI:
     # ------------------------------------------------------------------ metadata check + review
     @api.get("/api/review")
     def review_status():
-        return core.review_status() | {"unchecked": len(core.state.unreviewed_tracks())}
+        return core.review_status() | {"unchecked": len(core.state.unreviewed_tracks()),
+                                       "total_songs": len(core.state.all_tracks())}
 
     @api.post("/api/review/check")
-    def review_check(body: PlaylistIn | None = None):
+    def review_check(body: PlaylistIn | None = None, recheck: bool = False):
         try:
-            return core.check_metadata((body.items or None) if body else None)
+            return core.check_metadata((body.items or None) if body else None, recheck)
         except RuntimeError as e:
             raise HTTPException(409, str(e))
 
