@@ -304,6 +304,18 @@ class State:
             self.db.execute("UPDATE playlists SET modified=? WHERE id=?", (time.time(), pid))
             self.db.commit()
 
+    def drop_from_playlists(self, paths):
+        """Take songs out of every playlist (their files are gone)."""
+        with self._lock:
+            self.db.executemany("DELETE FROM playlist_items WHERE lower(path)=lower(?)", [(p,) for p in paths])
+            for r in self.db.execute("SELECT DISTINCT playlist_id FROM playlist_items").fetchall():
+                rows = self.db.execute("SELECT rowid FROM playlist_items WHERE playlist_id=? ORDER BY position",
+                                       (r[0],)).fetchall()
+                for i, row in enumerate(rows):
+                    self.db.execute("UPDATE playlist_items SET position=? WHERE rowid=?", (i, row[0]))
+            self.db.execute("UPDATE playlists SET modified=?", (time.time(),))
+            self.db.commit()
+
     def delete_playlist(self, pid: int):
         with self._lock:
             self.db.execute("DELETE FROM playlists WHERE id=?", (pid,))

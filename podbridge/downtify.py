@@ -171,7 +171,38 @@ class Downtify:
             raise RuntimeError(_detail(r))
         res = r.json()
         return {"name": info.get("name") or "", "kind": info.get("kind"), "queued": res.get("count", 0),
-                "already": len(res.get("already_in_library") or [])}
+                "already": len(res.get("already_in_library") or []), "songs": songs}
+
+    def preview(self, url: str) -> dict:
+        """What a link points to (song / album / playlist), without downloading anything."""
+        info = self.resolve(url)
+        return {"kind": info.get("kind") or "", "name": info.get("name") or "",
+                "count": len(info.get("tracks") or [])}
+
+    # YouTube sometimes answers "Sign in to confirm you're not a bot" and refuses the audio download;
+    # a cookies.txt from a signed-in browser makes Downtify's requests look like yours.
+    def cookies_status(self) -> dict:
+        self._ensure()
+        r = httpx.get(f"{self.base}/api/cookies", timeout=15)
+        if r.status_code >= 400:
+            raise RuntimeError(_detail(r))
+        d = r.json()
+        return {"configured": bool(d.get("configured")), "message": (d.get("health") or {}).get("message") or ""}
+
+    def set_cookies(self, data: bytes) -> dict:
+        self._ensure()
+        r = httpx.post(f"{self.base}/api/cookies", content=data, headers={"Content-Type": "text/plain"},
+                       timeout=30)
+        if r.status_code >= 400:
+            raise RuntimeError(_detail(r))
+        return self.cookies_status()
+
+    def clear_cookies(self) -> dict:
+        self._ensure()
+        r = httpx.delete(f"{self.base}/api/cookies", timeout=15)
+        if r.status_code >= 400:
+            raise RuntimeError(_detail(r))
+        return self.cookies_status()
 
     def search(self, query: str) -> list[dict]:
         """Songs matching a text search (YouTube Music catalogue via Downtify)."""
