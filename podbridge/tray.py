@@ -76,7 +76,7 @@ def _make_icon() -> wintypes.HANDLE | None:
         return None
 
 
-APP_ID = "PodBridge.App"
+APP_ID = "PodBridge"       # Windows may show this id itself as the app name, so it's the name
 
 
 def _register_app_name() -> None:
