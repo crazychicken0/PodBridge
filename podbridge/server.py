@@ -80,6 +80,14 @@ def create(app_core: App) -> FastAPI:
     def index():
         return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-store"})
 
+    @api.get("/favicon.ico")
+    def favicon():
+        return FileResponse(UI_DIR / "icon.ico", media_type="image/x-icon", headers={"Cache-Control": "max-age=3600"})
+
+    @api.get("/icon.png")
+    def icon_png():
+        return FileResponse(UI_DIR / "icon-512.png", headers={"Cache-Control": "max-age=3600"})
+
     @api.get("/api/status")
     def status():
         return {
@@ -521,6 +529,52 @@ def create(app_core: App) -> FastAPI:
         log.info("app %s uninstalled from %s", bundle, info.name)
         return {"ok": True}
 
+    @api.get("/api/ios")
+    async def ios_list(refresh: bool = False):
+        import asyncio
+        from . import iosnano, nanoapps
+        from .devices import NANO7
+        err = ""
+        try:
+            rel = await asyncio.to_thread(iosnano.releases, refresh)
+        except Exception as e:
+            rel, err = None, f"Couldn't reach GitHub: {e}"
+        ipods = [{"serial": i.serial, "name": i.name, "nanoapps": nanoapps.nanoapps_present(i.root),
+                  **iosnano.installed(i.root)}
+                 for i in core.ipods.values() if i.kind == NANO7]
+        return {"release": rel, "error": err, "ipods": ipods, "repo": iosnano.REPO,
+                "guide": nanoapps.GUIDE}
+
+    @api.post("/api/ios/install")
+    async def ios_install(body: dict):
+        import asyncio
+        from . import iosnano
+        if core.sync.progress["running"]:
+            raise HTTPException(409, "Wait for the sync to finish first.")
+        info = next((i for i in core.ipods.values() if i.serial == body.get("serial")), None)
+        if info is None:
+            raise HTTPException(404, "That iPod isn't connected.")
+        try:
+            files = await asyncio.to_thread(iosnano.install, info.root, str(body.get("asset", "")))
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        except Exception as e:
+            log.exception("iOS install failed")
+            raise HTTPException(502, f"Couldn't install iOS: {e}")
+        return {"files": files}
+
+    @api.post("/api/ios/remove")
+    def ios_remove(body: dict):
+        from . import iosnano
+        info = next((i for i in core.ipods.values() if i.serial == body.get("serial")), None)
+        if info is None:
+            raise HTTPException(404, "That iPod isn't connected.")
+        try:
+            iosnano.remove(info.root, str(body.get("name", "")))
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
     @api.get("/api/napps/store")
     def napps_store(tab: str = "recent", q: str = "", category: str = ""):
         from . import nanoapps
@@ -855,6 +909,12 @@ def create(app_core: App) -> FastAPI:
     def report_issue():
         import webbrowser
         webbrowser.open("https://github.com/crazychicken0/PodBridge/issues/new")
+        return {"ok": True}
+
+    @api.post("/api/discord")
+    def discord():
+        import webbrowser
+        webbrowser.open("https://discord.gg/HYeJXzBJUK")
         return {"ok": True}
 
     @api.post("/api/open-library")

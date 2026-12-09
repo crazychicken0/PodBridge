@@ -13,6 +13,7 @@ import threading
 from ctypes import wintypes
 
 log = logging.getLogger("podbridge.tray")
+ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "icon.ico")
 
 WM_USER = 0x0400
 WM_TRAY = WM_USER + 1
@@ -58,19 +59,10 @@ def notify(title: str, text: str) -> None:
 
 
 def _make_icon() -> wintypes.HANDLE | None:
-    """Draw a small iPod-ish glyph, save it as an .ico and load it."""
+    """Load the packaged icon (the nano; drawn by tools/make_icon.py)."""
     try:
-        from PIL import Image, ImageDraw
-        im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        d.rounded_rectangle((12, 2, 52, 62), radius=9, fill=(40, 44, 52, 255))
-        d.rounded_rectangle((17, 8, 47, 30), radius=3, fill=(86, 156, 255, 255))
-        d.ellipse((17, 34, 47, 58), fill=(225, 228, 235, 255))
-        d.ellipse((27, 42, 37, 52), fill=(40, 44, 52, 255))
-        path = os.path.join(tempfile.gettempdir(), "podbridge-tray.ico")
-        im.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48)])
         # LR_LOADFROMFILE | LR_DEFAULTSIZE, IMAGE_ICON
-        return ctypes.windll.user32.LoadImageW(None, path, 1, 0, 0, 0x10 | 0x40)
+        return ctypes.windll.user32.LoadImageW(None, ICON_FILE, 1, 0, 0, 0x10 | 0x40)
     except Exception:
         log.debug("tray icon image failed", exc_info=True)
         return None
@@ -86,9 +78,8 @@ def _register_app_name() -> None:
         import winreg
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\AppUserModelId\{APP_ID}") as k:
             winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "PodBridge")
-            ico = os.path.join(tempfile.gettempdir(), "podbridge-tray.ico")
-            if os.path.exists(ico):
-                winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, ico)
+            if os.path.exists(ICON_FILE):
+                winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, ICON_FILE)
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p(APP_ID))
     except Exception:
         log.debug("couldn't register the app name", exc_info=True)
