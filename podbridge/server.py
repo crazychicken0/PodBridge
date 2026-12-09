@@ -533,6 +533,7 @@ def create(app_core: App) -> FastAPI:
     async def ios_list(refresh: bool = False):
         import asyncio
         from . import iosnano, nanoapps
+        from .devices import NANO7
         err = ""
         try:
             rel = await asyncio.to_thread(iosnano.releases, refresh)
