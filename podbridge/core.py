@@ -130,6 +130,11 @@ class App:
                     if first_time or lib_changed:
                         self._synced_drives.add(d)
                         self._lib_version_at_sync[d] = self.library.version
+                        try:
+                            from . import tray
+                            tray.notify("PodBridge", f"Syncing {info.name}…")
+                        except Exception:
+                            pass
                         self.run_sync(d)
             except Exception:
                 log.exception("device loop error")

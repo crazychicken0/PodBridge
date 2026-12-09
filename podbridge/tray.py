@@ -35,7 +35,26 @@ class WNDCLASS(ctypes.Structure):
 class NOTIFYICONDATA(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.DWORD), ("hWnd", wintypes.HWND), ("uID", wintypes.UINT),
                 ("uFlags", wintypes.UINT), ("uCallbackMessage", wintypes.UINT), ("hIcon", wintypes.HANDLE),
-                ("szTip", wintypes.WCHAR * 128)]
+                ("szTip", wintypes.WCHAR * 128), ("dwState", wintypes.DWORD), ("dwStateMask", wintypes.DWORD),
+                ("szInfo", wintypes.WCHAR * 256), ("uTimeout", wintypes.UINT),
+                ("szInfoTitle", wintypes.WCHAR * 64), ("dwInfoFlags", wintypes.DWORD)]
+
+
+_nid: NOTIFYICONDATA | None = None      # set once the icon exists
+
+
+def notify(title: str, text: str) -> None:
+    """Show a Windows notification (a balloon / toast from the tray icon). Does nothing without the icon."""
+    nid = _nid
+    if nid is None:
+        return
+    try:
+        nid.uFlags = 0x10                       # NIF_INFO
+        nid.szInfoTitle, nid.szInfo, nid.dwInfoFlags = title[:63], text[:255], 1   # NIIF_INFO
+        ctypes.windll.shell32.Shell_NotifyIconW(1, ctypes.byref(nid))              # NIM_MODIFY
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+    except Exception:
+        log.debug("notification failed", exc_info=True)
 
 
 def _make_icon() -> wintypes.HANDLE | None:
@@ -84,6 +103,7 @@ def _run(on_open, on_exit, tip):
         ctypes.windll.kernel32.GetModuleHandleW.restype = wintypes.HMODULE
         s.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.c_void_p]
         hicon = _make_icon() or u.LoadIconW(None, wintypes.LPCWSTR(32512))   # IDI_APPLICATION
+        global _nid
         nid = NOTIFYICONDATA()
 
         def wndproc(hwnd, msg, wp, lp):
@@ -121,6 +141,7 @@ def _run(on_open, on_exit, tip):
         if not s.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)):
             log.warning("couldn't add the tray icon")
             return
+        _nid = nid
         msg = wintypes.MSG()
         while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             u.TranslateMessage(ctypes.byref(msg))

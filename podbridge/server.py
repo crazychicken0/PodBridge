@@ -851,6 +851,12 @@ def create(app_core: App) -> FastAPI:
             threading.Thread(target=core.downtify.restart, name="downtify-restart", daemon=True).start()
         return res
 
+    @api.post("/api/report-issue")
+    def report_issue():
+        import webbrowser
+        webbrowser.open("https://github.com/crazychicken0/PodBridge/issues")
+        return {"ok": True}
+
     @api.post("/api/open-library")
     def open_library():
         import os

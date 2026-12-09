@@ -209,6 +209,7 @@ button.danger { color: var(--bad); }
   <h1>PodBridge</h1>
   <span class="sp"></span>
   <span id="dtPill" class="pill">Downtify…</span>
+  <button id="issueBtn" title="Open the GitHub issues page in your browser">Report an issue</button>
   <button id="settingsBtn" title="Settings">Settings</button>
 </header>
 
@@ -1736,6 +1737,7 @@ $("#jfTest").onclick = async () => {
 $("#search").addEventListener("input", renderLibrary);
 $("#openLib").onclick = () => api("/api/open-library", { method: "POST" });
 
+$("#issueBtn").onclick = () => api("/api/report-issue", { method: "POST" });
 $("#settingsBtn").onclick = async () => {
   const s = await api("/api/settings");
   $("#s_library_dir").value = s.library_dir;

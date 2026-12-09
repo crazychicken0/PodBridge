@@ -110,6 +110,11 @@ always syncs, run `install-startup.ps1` once.
 - The iPod's database files are backed up before every write. The last 5 backups are kept in `%USERPROFILE%\PodBridge\backups`.
 - Click **Eject** before unplugging.
 
+## Planned features
+
+- **Separate libraries for two iPods**: keep a different set of songs on each iPod, so syncing one never adds
+  the other's music to it (for example per-iPod song and playlist selections, instead of one library shared by all).
+
 ## Files
 
 - Code: this folder (`podbridge/`)
