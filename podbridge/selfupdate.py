@@ -68,7 +68,7 @@ def whats_new(seen: str) -> dict | None:
             return {"to": now, "entries": []}
         if _git("merge-base", "--is-ancestor", base, now).returncode != 0:
             return {"to": now, "entries": []}        # branch switch / rewound: nothing sensible to list
-        titles = _git("log", "--format=%s", "-n", "40", f"{base}..{now}").stdout.splitlines()
+        titles = _git("log", "--no-merges", "--format=%s", "-n", "40", f"{base}..{now}").stdout.splitlines()
         return {"to": now, "entries": [t.strip() for t in titles if t.strip()]}
     except Exception as e:
         log.info("couldn't build the changelog: %s", e)
