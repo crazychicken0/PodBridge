@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -12,6 +13,7 @@ from pydantic import BaseModel
 
 from . import config, metadata
 from .core import App
+from .downtify import COOKIE_BROWSERS
 
 log = logging.getLogger("podbridge.server")
 UI_DIR = Path(__file__).parent / "ui"
@@ -841,7 +843,13 @@ def create(app_core: App) -> FastAPI:
 
     @api.post("/api/settings")
     def set_settings(body: dict):
-        return config.save(body)
+        before = config.load().get("cookies_browser", "")
+        if body.get("cookies_browser", before) not in ("", *COOKIE_BROWSERS):
+            raise HTTPException(400, "Unknown browser")
+        res = config.save(body)
+        if res.get("cookies_browser", "") != before:
+            threading.Thread(target=core.downtify.restart, name="downtify-restart", daemon=True).start()
+        return res
 
     @api.post("/api/open-library")
     def open_library():

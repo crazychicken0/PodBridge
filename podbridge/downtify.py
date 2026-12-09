@@ -34,6 +34,9 @@ DOWNTIFY_SETTINGS = {
 }
 
 
+COOKIE_BROWSERS = ("firefox", "chrome", "edge", "brave", "chromium", "opera", "vivaldi")
+
+
 class Downtify:
     def __init__(self):
         self.proc: subprocess.Popen | None = None
@@ -96,6 +99,11 @@ class Downtify:
                 "DOWNTIFY_DISABLE_AUTH": "true",   # only reachable from this PC (127.0.0.1)
                 "PYTHONIOENCODING": "utf-8",
             })
+            browser = config.load().get("cookies_browser") or ""
+            if browser in COOKIE_BROWSERS:
+                env["DOWNTIFY_COOKIES_FROM_BROWSER"] = browser   # yt-dlp's cookiesfrombrowser
+            else:
+                env.pop("DOWNTIFY_COOKIES_FROM_BROWSER", None)
             logf = open(config.APP_DIR / "downtify.log", "ab")
             self.proc = subprocess.Popen([str(self._python()), "main.py"], cwd=self.home, env=env,
                                          stdout=logf, stderr=subprocess.STDOUT, creationflags=_NO_WINDOW)
@@ -130,6 +138,12 @@ class Downtify:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
         self.status = "stopped"
+
+    def restart(self) -> None:
+        """Start Downtify again (it reads the cookie browser only when it launches)."""
+        self.stop()
+        self._configured = False
+        self.start()
 
     def _configure(self) -> None:
         if self._configured:

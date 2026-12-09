@@ -457,6 +457,20 @@ button.danger { color: var(--bad); }
     <input type="text" id="s_guid" placeholder="drive letter = 16 hex digits" style="margin-top:4px">
     <h4 style="margin:16px 0 6px">Downloads</h4>
     <div class="small muted" style="margin-bottom:6px">If songs fail with “Sign in to confirm you're not a bot”, YouTube is blocking the download. Add a <code>cookies.txt</code> exported from a browser that's signed in to YouTube (e.g. with the “Get cookies.txt LOCALLY” extension).</div>
+    <div class="row small" style="gap:8px;margin-bottom:6px">
+      <label class="muted" for="s_cookies_browser">Or use the cookies of</label>
+      <select id="s_cookies_browser">
+        <option value="">no browser</option>
+        <option value="firefox">Firefox</option>
+        <option value="chrome">Chrome</option>
+        <option value="edge">Edge</option>
+        <option value="brave">Brave</option>
+        <option value="chromium">Chromium</option>
+        <option value="opera">Opera</option>
+        <option value="vivaldi">Vivaldi</option>
+      </select>
+    </div>
+    <div class="small muted" style="margin-bottom:6px">Firefox is the most reliable. Chrome and Edge often can't be read while they're open, or at all on recent versions. Saving restarts the downloader.</div>
     <div class="row small" style="gap:8px"><button type="button" id="ckPick">Add cookies.txt…</button><button type="button" id="ckClear" hidden>Remove</button><span id="ckMsg" class="muted"></span></div>
     <input type="file" id="ckFile" accept=".txt,text/plain" hidden>
     <h4 style="margin:16px 0 6px">Cleanup</h4>
@@ -1684,6 +1698,7 @@ $("#settingsBtn").onclick = async () => {
   $("#s_guid").value = Object.entries(s.firewire_guid_overrides || {}).map(([k, v]) => `${k}=${v}`).join(", ");
   $("#s_update_branch").value = s.update_branch || "main";
   $("#s_update_check_minutes").value = String(s.update_check_minutes ?? 60);
+  $("#s_cookies_browser").value = s.cookies_browser || "";
   settingsBranch = $("#s_update_branch").value;
   $("#jfTestMsg").textContent = ""; $("#updCheckMsg").textContent = ""; $("#purgeMsg").textContent = ""; showCookies();
   $("#setDlg").showModal();
@@ -1703,6 +1718,7 @@ async function saveSettings() {
     jellyfin_url: $("#s_jellyfin_url").value.trim(), jellyfin_api_key: $("#s_jellyfin_api_key").value.trim(),
     jellyfin_user: $("#s_jellyfin_user").value.trim(),
     update_branch: $("#s_update_branch").value, update_check_minutes: Number($("#s_update_check_minutes").value),
+    cookies_browser: $("#s_cookies_browser").value,
     firewire_guid_overrides: g }) });
   libVersion = -1;
   if ($("#s_update_branch").value !== settingsBranch) runUpdateCheck();   // new branch: look right away
