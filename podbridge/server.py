@@ -865,6 +865,12 @@ def create(app_core: App) -> FastAPI:
         webbrowser.open("https://github.com/crazychicken0/PodBridge/issues/new")
         return {"ok": True}
 
+    @api.post("/api/discord")
+    def discord():
+        import webbrowser
+        webbrowser.open("https://discord.gg/HYeJXzBJUK")
+        return {"ok": True}
+
     @api.post("/api/open-library")
     def open_library():
         import os

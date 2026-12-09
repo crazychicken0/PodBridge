@@ -320,7 +320,8 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
   <h1>PodBridge</h1>
   <span class="sp"></span>
   <span id="dtPill" class="pill">Downtify…</span>
-  <button id="issueBtn" title="Open the GitHub issues page in your browser">Report an issue</button>
+  <button id="discordBtn" title="Join the PodBridge Discord server">Discord</button>
+  <button id="issueBtn"title="Open the GitHub issues page in your browser">Report an issue</button>
   <button id="settingsBtn" title="Settings">Settings</button>
 </header>
 
@@ -1883,6 +1884,7 @@ $("#setDlg").addEventListener("close", () => applyTheme(savedTheme));    // Canc
 function rememberTheme(t) { savedTheme = t || "system"; try { localStorage.setItem("pb_theme", savedTheme); } catch {} applyTheme(savedTheme); }
 api("/api/settings").then(s => { if (s.theme && s.theme !== savedTheme) rememberTheme(s.theme); }).catch(() => {});
 
+$("#discordBtn").onclick = () => api("/api/discord", { method: "POST" });
 $("#issueBtn").onclick = () => api("/api/report-issue", { method: "POST" });
 function showSetTab(name) {
   document.querySelectorAll("#setTabs button").forEach(b => b.classList.toggle("on", b.dataset.settab === name));
