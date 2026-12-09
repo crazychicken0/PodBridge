@@ -76,10 +76,29 @@ def _make_icon() -> wintypes.HANDLE | None:
         return None
 
 
+APP_ID = "PodBridge.App"
+
+
+def _register_app_name() -> None:
+    """Windows labels notifications with the app's name: for a script that's "python". Give this process an
+    app id and register its display name (per-user, no admin needed) so they say PodBridge."""
+    try:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\AppUserModelId\{APP_ID}") as k:
+            winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "PodBridge")
+            ico = os.path.join(tempfile.gettempdir(), "podbridge-tray.ico")
+            if os.path.exists(ico):
+                winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, ico)
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p(APP_ID))
+    except Exception:
+        log.debug("couldn't register the app name", exc_info=True)
+
+
 def start(on_open, on_exit, tip: str = "PodBridge") -> None:
     """Show the tray icon (returns at once). on_open / on_exit run on the tray thread."""
     if os.name != "nt":
         return
+    _register_app_name()
     threading.Thread(target=_run, args=(on_open, on_exit, tip), name="tray", daemon=True).start()
 
 
