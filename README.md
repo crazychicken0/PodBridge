@@ -11,7 +11,7 @@ YouTube Music. The UI is a local web page at http://127.0.0.1:8737.
 
 ## Setup
 
-Needs Windows, [uv](https://docs.astral.sh/uv/), git, ffmpeg on PATH and Node.js (only for Downtify's own web UI).
+Needs Windows, [uv](https://docs.astral.sh/uv/), git, ffmpeg and [Deno](https://deno.com/) on PATH (Deno lets yt-dlp decode YouTube audio) and Node.js (only for Downtify's own web UI).
 
 ```powershell
 git clone https://github.com/crazychicken0/PodBridge.git
