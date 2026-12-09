@@ -80,6 +80,14 @@ def create(app_core: App) -> FastAPI:
     def index():
         return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-store"})
 
+    @api.get("/favicon.ico")
+    def favicon():
+        return FileResponse(UI_DIR / "icon.ico", media_type="image/x-icon", headers={"Cache-Control": "max-age=3600"})
+
+    @api.get("/icon.png")
+    def icon_png():
+        return FileResponse(UI_DIR / "icon-512.png", headers={"Cache-Control": "max-age=3600"})
+
     @api.get("/api/status")
     def status():
         return {

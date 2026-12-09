@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PodBridge</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/icon.png">
 <script>/* apply the saved theme before the page paints */
 try { const t = localStorage.getItem("pb_theme"); if (t && t !== "system") document.documentElement.dataset.theme = t; } catch {}</script>
 <style>
@@ -87,6 +89,7 @@ dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--p
   width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
 dialog::backdrop { background: rgba(0,0,0,.45); }
 /* "What's new": as wide as its widest line, everything centered on that */
+#setDlg .setpane { min-height: 380px; }
 #newDlg { width: fit-content; min-width: 280px; max-width: calc(100vw - 32px); }
 #newDlg .newbox { display: flex; flex-direction: column; align-items: center; padding: 24px 32px; }
 #newDlg h3 { margin: 0 0 14px; text-align: center; }
@@ -573,6 +576,13 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
 <dialog id="setDlg">
   <form method="dialog" style="padding:18px">
     <h3 style="margin-top:0">Settings</h3>
+    <div class="tabs" id="setTabs">
+      <button type="button" class="on" data-settab="general">General</button>
+      <button type="button" data-settab="downloads">Downloads</button>
+      <button type="button" data-settab="videos">Videos</button>
+      <button type="button" data-settab="updates">Updates</button>
+    </div>
+    <div class="setpane" data-setpane="general">
     <div class="row small" style="gap:8px;margin-bottom:10px">
       <label class="muted" for="s_theme">Theme</label>
       <select id="s_theme">
@@ -592,7 +602,9 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <label class="chk"><input type="checkbox" id="s_sync_playlists"> Sync playlists both ways</label>
     <label class="small muted" style="display:block;margin-top:10px">FireWire GUID override (only if the nano 7G isn't recognised): <code>E=000A27001234ABCD</code></label>
     <input type="text" id="s_guid" placeholder="drive letter = 16 hex digits" style="margin-top:4px">
-    <h4 style="margin:16px 0 6px">Downloads</h4>
+    </div>
+    <div class="setpane" data-setpane="downloads" hidden>
+    <h4 style="margin:0 0 6px">YouTube access</h4>
     <div class="small muted" style="margin-bottom:6px">If songs fail with “Sign in to confirm you're not a bot”, YouTube is blocking the download. Add a <code>cookies.txt</code> exported from a browser that's signed in to YouTube (e.g. with the “Get cookies.txt LOCALLY” extension).</div>
     <div class="row small" style="gap:8px;margin-bottom:6px">
       <label class="muted" for="s_cookies_browser">Or use the cookies of</label>
@@ -612,7 +624,9 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <input type="file" id="ckFile" accept=".txt,text/plain" hidden>
     <h4 style="margin:16px 0 6px">Cleanup</h4>
     <div class="row small"><button type="button" id="purgeRemoved">Delete songs removed from the iPod</button><span id="purgeMsg" class="muted"></span></div>
-    <h4 style="margin:16px 0 6px">Videos &amp; Jellyfin</h4>
+    </div>
+    <div class="setpane" data-setpane="videos" hidden>
+    <h4 style="margin:0 0 6px">Videos &amp; Jellyfin</h4>
     <label class="chk"><input type="checkbox" id="s_videos_to_ipod"> Copy videos to the iPod (nano 7G only)</label>
     <label class="small muted">Jellyfin server address</label>
     <input type="url" id="s_jellyfin_url" placeholder="http://192.168.1.10:8096" style="margin:4px 0 8px">
@@ -622,7 +636,9 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <input type="text" id="s_jellyfin_user" style="margin:4px 0 8px">
     <label class="chk"><input type="checkbox" id="s_jellyfin_server_transcode"> Let the server shrink videos before downloading (much smaller downloads)</label>
     <div class="row small"><button type="button" id="jfTest">Test connection</button><span id="jfTestMsg" class="muted"></span></div>
-    <h4 style="margin:16px 0 6px">Updates</h4>
+    </div>
+    <div class="setpane" data-setpane="updates" hidden>
+    <h4 style="margin:0 0 6px">Updates</h4>
     <div class="row small" style="gap:8px;margin-bottom:6px">
       <label class="muted" for="s_update_branch">Update from</label>
       <select id="s_update_branch">
@@ -641,6 +657,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
       </select>
     </div>
     <div class="row small"><button type="button" id="updCheck">Check for updates</button><span id="updCheckMsg" class="muted"></span></div>
+    </div>
     <div class="row" style="justify-content:flex-end;margin-top:14px">
       <button value="cancel">Cancel</button>
       <button class="primary" id="saveSet" value="ok">Save</button>
@@ -1867,6 +1884,11 @@ function rememberTheme(t) { savedTheme = t || "system"; try { localStorage.setIt
 api("/api/settings").then(s => { if (s.theme && s.theme !== savedTheme) rememberTheme(s.theme); }).catch(() => {});
 
 $("#issueBtn").onclick = () => api("/api/report-issue", { method: "POST" });
+function showSetTab(name) {
+  document.querySelectorAll("#setTabs button").forEach(b => b.classList.toggle("on", b.dataset.settab === name));
+  document.querySelectorAll(".setpane").forEach(p => p.hidden = p.dataset.setpane !== name);
+}
+$("#setTabs").addEventListener("click", e => { const b = e.target.closest("[data-settab]"); if (b) showSetTab(b.dataset.settab); });
 $("#settingsBtn").onclick = async () => {
   const s = await api("/api/settings");
   $("#s_library_dir").value = s.library_dir;
@@ -1880,6 +1902,7 @@ $("#settingsBtn").onclick = async () => {
   $("#s_theme").value = savedTheme;
   settingsBranch = $("#s_update_branch").value;
   $("#jfTestMsg").textContent = ""; $("#updCheckMsg").textContent = ""; $("#purgeMsg").textContent = ""; showCookies();
+  showSetTab("general");
   $("#setDlg").showModal();
 };
 async function saveSettings() {
