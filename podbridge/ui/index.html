@@ -4,16 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PodBridge</title>
+<script>/* apply the saved theme before the page paints */
+try { const t = localStorage.getItem("pb_theme"); if (t && t !== "system") document.documentElement.dataset.theme = t; } catch {}</script>
 <style>
 :root {
   --bg: #f4f4f6; --panel: #ffffff; --ink: #18181b; --muted: #6b6b76; --line: #e4e4e9;
   --accent: #2563eb; --accent-ink: #fff; --ok: #16a34a; --warn: #d97706; --bad: #dc2626;
   --chip: #eef2ff; --row: #fafafb;
 }
+/* Themes: html[data-theme] = light-modern | dark-modern | light-classic | dark-classic.
+   With no theme set (Settings → Appearance → Match Windows) the modern theme follows the OS. */
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #111114; --panel: #1b1b20; --ink: #ececf1; --muted: #9a9aa6; --line: #2c2c34;
+  :root:not([data-theme]) { --bg: #111114; --panel: #1b1b20; --ink: #ececf1; --muted: #9a9aa6; --line: #2c2c34;
     --accent: #5b8cff; --accent-ink: #fff; --chip: #23263a; --row: #1f1f25; }
 }
+html[data-theme="dark-modern"] { --bg: #111114; --panel: #1b1b20; --ink: #ececf1; --muted: #9a9aa6; --line: #2c2c34;
+  --accent: #5b8cff; --accent-ink: #fff; --chip: #23263a; --row: #1f1f25; color-scheme: dark; }
+html[data-theme="light-modern"], html[data-theme="light-classic"] { color-scheme: light; }
+html[data-theme="dark-classic"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 :root { color-scheme: light dark; --sb: rgba(127,127,140,.38); --sb-hover: rgba(127,127,140,.62); }
 /* slim, theme-coloured scrollbars instead of the default grey/white ones */
@@ -202,6 +210,106 @@ tr.picked td { background: var(--chip); }
 td.acts { white-space: nowrap; text-align: right; width: 1%; }
 td.acts button { padding: 2px 7px; font-size: 12px; }
 button.danger { color: var(--bad); }
+
+/* ================= Classic themes: late-2000s / early-2010s Apple skeuomorphism =================
+   Glossy split-gradient Aqua buttons, brushed toolbar, inset search fields, striped lists,
+   blue source-list selections (Snow Leopard / iTunes 10). */
+html[data-theme$="-classic"] {
+  --radius: 5px;
+  --font-classic: "Lucida Grande", "Lucida Sans Unicode", "Helvetica Neue", Helvetica, "Segoe UI", Arial, sans-serif;
+  --sel1: #6ea4e8; --sel2: #2f6fc4; --sel-line: #2358a0;
+}
+html[data-theme="light-classic"] {
+  --bg: #e9ecf0; --panel: #f6f6f6; --ink: #1d1d1f; --muted: #6c6c70; --line: #b5b8bd;
+  --accent: #2a6dc9; --accent-ink: #fff; --chip: #dfe7f3; --row: #eaf1fb; --ok: #2f9e44; --warn: #d9822b; --bad: #c9302c;
+  --hd1: #f4f4f4; --hd2: #bdbdbd; --hd-line: #6f6f6f; --card1: #ffffff; --card2: #f0f0f1;
+  --b1: #ffffff; --b2: #f4f4f4; --b3: #dcdcdc; --b4: #eeeeee; --b-line: #8e8e8e; --b-hl: rgba(255,255,255,.9);
+  --in-bg: #ffffff; --in-line: #8a8a8a; --stripe: #f1f5fb; --th1: #fbfbfb; --th2: #d3d3d3; --shadow: rgba(0,0,0,.22);
+  --txt-hl: rgba(255,255,255,.85);
+}
+html[data-theme="dark-classic"] {
+  --bg: #26272a; --panel: #323336; --ink: #eceef2; --muted: #a2a5ad; --line: #121214;
+  --accent: #55a0f5; --accent-ink: #fff; --chip: #3c4656; --row: #3b4252; --ok: #53c26a; --warn: #f0a04b; --bad: #ff6b5f;
+  --hd1: #6d6e72; --hd2: #2a2b2e; --hd-line: #0b0b0c; --card1: #3b3c40; --card2: #2e2f32;
+  --b1: #7a7b80; --b2: #5c5d62; --b3: #3f4044; --b4: #4b4c51; --b-line: #0e0e0f; --b-hl: rgba(255,255,255,.28);
+  --in-bg: #1b1c1e; --in-line: #0b0b0c; --stripe: #2b2c2f; --th1: #5e5f64; --th2: #3a3b3f; --shadow: rgba(0,0,0,.6);
+  --txt-hl: rgba(0,0,0,.6);
+}
+[data-theme$="-classic"] body { font-family: var(--font-classic); font-size: 13px; }
+[data-theme$="-classic"] header { background: linear-gradient(var(--hd1), var(--hd2)); border-bottom: 1px solid var(--hd-line);
+  box-shadow: inset 0 1px 0 var(--b-hl), 0 2px 5px var(--shadow); padding: 9px 16px; }
+[data-theme$="-classic"] header h1 { font-weight: bold; letter-spacing: 0; text-shadow: 0 1px 0 var(--txt-hl); }
+[data-theme$="-classic"] .pill { border-radius: 99px; background: linear-gradient(var(--th2), var(--th1)); border: 1px solid var(--b-line);
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.25), 0 1px 0 var(--b-hl); text-shadow: 0 1px 0 var(--txt-hl); }
+[data-theme$="-classic"] .card { border-radius: 7px; background: linear-gradient(var(--card1), var(--card2)); border: 1px solid var(--line);
+  box-shadow: 0 1px 3px var(--shadow), inset 0 1px 0 var(--b-hl); }
+[data-theme$="-classic"] .card h2 { text-transform: none; font-size: 12px; font-weight: bold; letter-spacing: 0; color: var(--muted);
+  text-shadow: 0 1px 0 var(--txt-hl); border-bottom: 1px solid var(--line); padding-bottom: 5px; box-shadow: 0 1px 0 var(--b-hl); }
+/* glossy split-gradient buttons */
+[data-theme$="-classic"] button { border-radius: var(--radius); border: 1px solid var(--b-line);
+  background: linear-gradient(to bottom, var(--b1) 0%, var(--b2) 49%, var(--b3) 50%, var(--b4) 100%);
+  box-shadow: 0 1px 2px var(--shadow), inset 0 1px 0 var(--b-hl); text-shadow: 0 1px 0 var(--txt-hl); font-family: var(--font-classic); }
+[data-theme$="-classic"] button:hover:not(:disabled) { filter: brightness(1.05); }
+[data-theme$="-classic"] button:active:not(:disabled) { background: linear-gradient(to bottom, var(--b3) 0%, var(--b4) 100%);
+  box-shadow: inset 0 2px 4px rgba(0,0,0,.35); }
+[data-theme$="-classic"] button.primary { color: #fff; border-color: #1f4f94; text-shadow: 0 -1px 0 rgba(0,0,0,.45);
+  background: linear-gradient(to bottom, #a8cdfb 0%, #5d9be8 49%, #2f73cf 50%, #4f9aef 100%); }
+[data-theme$="-classic"] button.primary:active:not(:disabled) { background: linear-gradient(to bottom, #2c68be 0%, #4189de 100%); }
+[data-theme$="-classic"] button.danger { color: var(--bad); }
+[data-theme$="-classic"] .linkbtn, [data-theme$="-classic"] .tabs button.on { text-shadow: none; }
+[data-theme$="-classic"] .linkbtn { background: none; border: 0; box-shadow: none; }
+/* inset fields; search fields are pills like Apple's */
+[data-theme$="-classic"] input[type=text], [data-theme$="-classic"] input[type=search], [data-theme$="-classic"] input[type=password],
+[data-theme$="-classic"] input[type=url], [data-theme$="-classic"] select, [data-theme$="-classic"] .edtext {
+  background: var(--in-bg); border: 1px solid var(--in-line); border-radius: 3px; box-shadow: inset 0 1px 3px rgba(0,0,0,.35), 0 1px 0 var(--b-hl);
+  font-family: var(--font-classic); }
+[data-theme$="-classic"] input[type=search] { border-radius: 99px; padding-left: 14px; }
+[data-theme$="-classic"] select { border-radius: var(--radius); box-shadow: 0 1px 2px var(--shadow), inset 0 1px 0 var(--b-hl);
+  background: linear-gradient(to bottom, var(--b1) 0%, var(--b2) 49%, var(--b3) 50%, var(--b4) 100%); border-color: var(--b-line); }
+/* tables: gradient column headers, zebra rows, blue selection */
+[data-theme$="-classic"] .tablewrap { border: 1px solid var(--line); border-radius: 4px; background: var(--in-bg); box-shadow: inset 0 1px 3px rgba(0,0,0,.2); }
+[data-theme$="-classic"] th { background: linear-gradient(var(--th1), var(--th2)); border-bottom: 1px solid var(--line);
+  border-right: 1px solid rgba(0,0,0,.18); color: var(--ink); text-shadow: 0 1px 0 var(--txt-hl); font-weight: bold; }
+[data-theme$="-classic"] td { border-bottom: 0; }
+[data-theme$="-classic"] tbody tr:nth-child(even) td { background: var(--stripe); }
+[data-theme$="-classic"] tr:hover td { background: var(--row) !important; }
+[data-theme$="-classic"] tr.picked td { background: linear-gradient(var(--sel1), var(--sel2)) !important; color: #fff; text-shadow: 0 -1px 0 rgba(0,0,0,.35); }
+[data-theme$="-classic"] tr.picked td .muted, [data-theme$="-classic"] tr.picked .tags span { color: #e6efff; }
+[data-theme$="-classic"] .rv-tbl tr:nth-child(even) td { background: none; }
+[data-theme$="-classic"] td.art img, [data-theme$="-classic"] td.art span, [data-theme$="-classic"] .q img { border-radius: 2px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.5); }
+[data-theme$="-classic"] .tags span { border-radius: 3px; border: 1px solid var(--line); background: linear-gradient(var(--th1), var(--th2)); }
+/* segmented tabs and source-list selection */
+[data-theme$="-classic"] .tabs { gap: 0; }
+[data-theme$="-classic"] .tabs button { border-radius: 0; margin-left: -1px; }
+[data-theme$="-classic"] .tabs button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
+[data-theme$="-classic"] .tabs button:last-child { border-radius: 0 5px 5px 0; }
+[data-theme$="-classic"] .tabs button.on, [data-theme$="-classic"] .pllist button.on {
+  background: linear-gradient(var(--sel1), var(--sel2)); color: #fff; border-color: var(--sel-line); text-shadow: 0 -1px 0 rgba(0,0,0,.4);
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.3); }
+[data-theme$="-classic"] .pllist button { border-radius: 3px; background: none; box-shadow: none; border: 0; text-shadow: none; }
+[data-theme$="-classic"] .pllist button:hover:not(.on) { background: var(--row); filter: none; }
+/* glossy progress bars */
+[data-theme$="-classic"] .bar { height: 12px; border-radius: 99px; background: linear-gradient(#b9b9b9, #e6e6e6); border: 1px solid #7d7d7d;
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.4); }
+[data-theme$="-classic"] .bar > div { background: linear-gradient(to bottom, #b7d6fb 0%, #5f9fec 49%, #2f73cf 50%, #58a1f1 100%); border-radius: 99px; }
+[data-theme$="-classic"] .vq .bar, [data-theme$="-classic"] .fillbar .bar { height: 8px; }
+[data-theme$="-classic"] .selbar, [data-theme$="-classic"] .appnote { background: linear-gradient(var(--card1), var(--chip)); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: inset 0 1px 0 var(--b-hl); }
+[data-theme$="-classic"] .storeapp, [data-theme$="-classic"] .appicon { box-shadow: 0 1px 3px var(--shadow), inset 0 1px 0 var(--b-hl); border: 1px solid var(--line); }
+[data-theme$="-classic"] .storeapp { background: linear-gradient(var(--card1), var(--card2)); }
+[data-theme$="-classic"] .bookdrop { border-radius: 6px; }
+/* sheets / dialogs */
+[data-theme$="-classic"] dialog { border-radius: 8px; border: 1px solid #000; background: linear-gradient(var(--card1), var(--card2));
+  box-shadow: 0 12px 34px rgba(0,0,0,.6), inset 0 1px 0 var(--b-hl); }
+[data-theme$="-classic"] dialog::backdrop { background: rgba(0,0,0,.35); }
+[data-theme$="-classic"] .lyrics, [data-theme$="-classic"] .rv-lyr { border: 1px solid var(--line); box-shadow: inset 0 1px 3px rgba(0,0,0,.25); border-radius: 3px; }
+/* classic scrollbars: wider, rounded, gradient */
+html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
+[data-theme$="-classic"] ::-webkit-scrollbar { width: 14px; height: 14px; }
+[data-theme$="-classic"] ::-webkit-scrollbar-track { background: linear-gradient(to right, rgba(0,0,0,.18), rgba(0,0,0,.04)); }
+[data-theme$="-classic"] ::-webkit-scrollbar-thumb { border-radius: 99px; border: 2px solid transparent; background-clip: content-box;
+  background: linear-gradient(to right, #9ab6dc, #5f86bd); }
 </style>
 </head>
 <body>
@@ -465,6 +573,16 @@ button.danger { color: var(--bad); }
 <dialog id="setDlg">
   <form method="dialog" style="padding:18px">
     <h3 style="margin-top:0">Settings</h3>
+    <div class="row small" style="gap:8px;margin-bottom:10px">
+      <label class="muted" for="s_theme">Theme</label>
+      <select id="s_theme">
+        <option value="system">Match Windows (modern)</option>
+        <option value="light-modern">Light modern</option>
+        <option value="dark-modern">Dark modern</option>
+        <option value="light-classic">Light classic</option>
+        <option value="dark-classic">Dark classic</option>
+      </select>
+    </div>
     <label class="small muted">Music library folder</label>
     <input type="text" id="s_library_dir" style="margin:4px 0 10px">
     <label class="chk"><input type="checkbox" id="s_auto_sync"> Sync automatically when an iPod is plugged in</label>
@@ -1737,6 +1855,17 @@ $("#jfTest").onclick = async () => {
 $("#search").addEventListener("input", renderLibrary);
 $("#openLib").onclick = () => api("/api/open-library", { method: "POST" });
 
+// ---- themes: light/dark × modern/classic; "system" = modern, following Windows
+function applyTheme(t) {
+  if (!t || t === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+}
+let savedTheme = localStorage.getItem("pb_theme") || "system";
+$("#s_theme").onchange = () => applyTheme($("#s_theme").value);          // live preview
+$("#setDlg").addEventListener("close", () => applyTheme(savedTheme));    // Cancel puts the saved theme back
+function rememberTheme(t) { savedTheme = t || "system"; try { localStorage.setItem("pb_theme", savedTheme); } catch {} applyTheme(savedTheme); }
+api("/api/settings").then(s => { if (s.theme && s.theme !== savedTheme) rememberTheme(s.theme); }).catch(() => {});
+
 $("#issueBtn").onclick = () => api("/api/report-issue", { method: "POST" });
 $("#settingsBtn").onclick = async () => {
   const s = await api("/api/settings");
@@ -1748,11 +1877,13 @@ $("#settingsBtn").onclick = async () => {
   $("#s_update_branch").value = s.update_branch || "main";
   $("#s_update_check_minutes").value = String(s.update_check_minutes ?? 60);
   $("#s_cookies_browser").value = s.cookies_browser || "";
+  $("#s_theme").value = savedTheme;
   settingsBranch = $("#s_update_branch").value;
   $("#jfTestMsg").textContent = ""; $("#updCheckMsg").textContent = ""; $("#purgeMsg").textContent = ""; showCookies();
   $("#setDlg").showModal();
 };
 async function saveSettings() {
+  rememberTheme($("#s_theme").value);     // before the dialog's close event puts the old theme back
   const g = {};
   for (const part of $("#s_guid").value.split(",")) {
     const m = part.trim().match(/^([A-Za-z]):?\s*=\s*(?:0x)?([0-9A-Fa-f]{16})$/);
@@ -1767,7 +1898,7 @@ async function saveSettings() {
     jellyfin_url: $("#s_jellyfin_url").value.trim(), jellyfin_api_key: $("#s_jellyfin_api_key").value.trim(),
     jellyfin_user: $("#s_jellyfin_user").value.trim(),
     update_branch: $("#s_update_branch").value, update_check_minutes: Number($("#s_update_check_minutes").value),
-    cookies_browser: $("#s_cookies_browser").value,
+    cookies_browser: $("#s_cookies_browser").value, theme: $("#s_theme").value,
     firewire_guid_overrides: g }) });
   libVersion = -1;
   if ($("#s_update_branch").value !== settingsBranch) runUpdateCheck();   // new branch: look right away
