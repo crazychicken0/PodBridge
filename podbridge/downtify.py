@@ -34,6 +34,9 @@ DOWNTIFY_SETTINGS = {
 }
 
 
+COOKIE_BROWSERS = ("firefox", "chrome", "edge", "brave", "chromium", "opera", "vivaldi")
+
+
 class Downtify:
     def __init__(self):
         self.proc: subprocess.Popen | None = None
@@ -96,6 +99,11 @@ class Downtify:
                 "DOWNTIFY_DISABLE_AUTH": "true",   # only reachable from this PC (127.0.0.1)
                 "PYTHONIOENCODING": "utf-8",
             })
+            browser = config.load().get("cookies_browser") or ""
+            if browser in COOKIE_BROWSERS:
+                env["DOWNTIFY_COOKIES_FROM_BROWSER"] = browser   # yt-dlp's cookiesfrombrowser
+            else:
+                env.pop("DOWNTIFY_COOKIES_FROM_BROWSER", None)
             logf = open(config.APP_DIR / "downtify.log", "ab")
             self.proc = subprocess.Popen([str(self._python()), "main.py"], cwd=self.home, env=env,
                                          stdout=logf, stderr=subprocess.STDOUT, creationflags=_NO_WINDOW)
@@ -130,6 +138,12 @@ class Downtify:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
         self.status = "stopped"
+
+    def restart(self) -> None:
+        """Start Downtify again (it reads the cookie browser only when it launches)."""
+        self.stop()
+        self._configured = False
+        self.start()
 
     def _configure(self) -> None:
         if self._configured:
@@ -171,7 +185,45 @@ class Downtify:
             raise RuntimeError(_detail(r))
         res = r.json()
         return {"name": info.get("name") or "", "kind": info.get("kind"), "queued": res.get("count", 0),
-                "already": len(res.get("already_in_library") or [])}
+                "already": len(res.get("already_in_library") or []), "songs": songs}
+
+    def preview(self, url: str) -> dict:
+        """What a link points to (song / album / playlist), without downloading anything."""
+        info = self.resolve(url)
+        out = {"kind": info.get("kind") or "", "name": info.get("name") or "",
+               "count": len(info.get("tracks") or [])}
+        if out["count"] == 1:
+            s = info["tracks"][0]
+            out["song"] = {"title": s.get("name") or "", "artists": ", ".join(s.get("artists") or []),
+                           "album": s.get("album_name") or "", "cover": s.get("cover_url") or "",
+                           "year": s.get("year") or "", "duration": int(s.get("duration") or 0),
+                           "explicit": bool(s.get("explicit")), "url": s.get("url") or ""}
+        return out
+
+    # YouTube sometimes answers "Sign in to confirm you're not a bot" and refuses the audio download;
+    # a cookies.txt from a signed-in browser makes Downtify's requests look like yours.
+    def cookies_status(self) -> dict:
+        self._ensure()
+        r = httpx.get(f"{self.base}/api/cookies", timeout=15)
+        if r.status_code >= 400:
+            raise RuntimeError(_detail(r))
+        d = r.json()
+        return {"configured": bool(d.get("configured")), "message": (d.get("health") or {}).get("message") or ""}
+
+    def set_cookies(self, data: bytes) -> dict:
+        self._ensure()
+        r = httpx.post(f"{self.base}/api/cookies", content=data, headers={"Content-Type": "text/plain"},
+                       timeout=30)
+        if r.status_code >= 400:
+            raise RuntimeError(_detail(r))
+        return self.cookies_status()
+
+    def clear_cookies(self) -> dict:
+        self._ensure()
+        r = httpx.delete(f"{self.base}/api/cookies", timeout=15)
+        if r.status_code >= 400:
+            raise RuntimeError(_detail(r))
+        return self.cookies_status()
 
     def search(self, query: str) -> list[dict]:
         """Songs matching a text search (YouTube Music catalogue via Downtify)."""

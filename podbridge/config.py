@@ -42,7 +42,9 @@ DEFAULTS = {
     "companion_promo_hidden": False,    # "Don't show this again" on the Companion app offer
     "companion_update_skipped": "",     # release tag the user chose to skip
     "app_update_skipped": "",           # PodBridge commit the user chose to skip
-    "update_branch": "main",            # which GitHub branch PodBridge updates from: "main" or "dev"
+    "changelog_seen_rev": "",           # commit whose "What's new" popup was last shown
+    "update_branch": "main",           # which GitHub branch PodBridge updates from: "main" or "dev"
+    "cookies_browser": "",              # yt-dlp reads YouTube cookies from this browser ("" = none)
     "update_check_minutes": 60,         # how often to look for updates; 0 = only when asked
 }
 

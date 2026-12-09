@@ -11,7 +11,7 @@ YouTube Music. The UI is a local web page at http://127.0.0.1:8737.
 
 ## Setup
 
-Needs Windows, [uv](https://docs.astral.sh/uv/), git, ffmpeg on PATH and Node.js (only for Downtify's own web UI).
+Needs Windows, [uv](https://docs.astral.sh/uv/), git, ffmpeg and [Deno](https://deno.com/) on PATH (Deno lets yt-dlp decode YouTube audio) and Node.js (only for Downtify's own web UI).
 
 ```powershell
 git clone https://github.com/crazychicken0/PodBridge.git
@@ -109,6 +109,11 @@ always syncs, run `install-startup.ps1` once.
   documented in `podbridge/companion.py`; the app and PodBridge must agree on them. This only runs when NanoApps is installed.
 - The iPod's database files are backed up before every write. The last 5 backups are kept in `%USERPROFILE%\PodBridge\backups`.
 - Click **Eject** before unplugging.
+
+## Planned features
+
+- **Separate libraries for two iPods**: keep a different set of songs on each iPod, so syncing one never adds
+  the other's music to it (for example per-iPod song and playlist selections, instead of one library shared by all).
 
 ## Files
 

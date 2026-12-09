@@ -56,6 +56,15 @@ def main():
         time.sleep(0.05)
     logging.getLogger("podbridge").info("PodBridge ready at %s", url)
 
+    def quit_app():
+        logging.getLogger("podbridge").info("Exit chosen from the tray icon")
+        server.should_exit = True
+        core.stop()
+        os._exit(0)
+
+    from . import tray
+    tray.start(lambda: webbrowser.open(url), quit_app)
+
     try:
         if args.background:
             t.join()

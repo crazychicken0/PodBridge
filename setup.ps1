@@ -1,5 +1,5 @@
 # PodBridge setup: Python env for the app + a local Downtify install.
-# Needs: uv (https://docs.astral.sh/uv/), git, ffmpeg on PATH, Node.js (for Downtify's web UI).
+# Needs: uv (https://docs.astral.sh/uv/), git, ffmpeg and Deno on PATH, Node.js (for Downtify's web UI).
 # Re-run any time to update Downtify.
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -8,6 +8,11 @@ $dt = Join-Path $home_ "downtify"
 
 foreach ($tool in "uv", "git", "ffmpeg") {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not installed or not on PATH" }
+}
+# yt-dlp needs a JavaScript runtime to decode YouTube's audio links; without Deno, downloads fail with
+# "Requested format is not available". (Node.js isn't picked up by default.)
+if (-not (Get-Command deno -ErrorAction SilentlyContinue)) {
+    throw "deno is not installed or not on PATH (needed for YouTube downloads). Install it with: winget install DenoLand.Deno   (or: scoop install deno)"
 }
 
 Write-Host "== PodBridge app environment"
@@ -30,6 +35,8 @@ if (-not (Test-Path (Join-Path $dt ".git"))) {
 Push-Location $dt
 if (-not (Test-Path .venv)) { uv venv --python 3.13 .venv }
 uv pip install --python .venv -r requirements.txt
+# YouTube changes often and older yt-dlp releases stop working; keep it current.
+uv pip install --python .venv -U yt-dlp
 if (Get-Command npm -ErrorAction SilentlyContinue) {
     Push-Location frontend
     npm ci --no-audit --no-fund

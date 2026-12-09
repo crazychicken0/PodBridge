@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -12,6 +13,7 @@ from pydantic import BaseModel
 
 from . import config, metadata
 from .core import App
+from .downtify import COOKIE_BROWSERS
 
 log = logging.getLogger("podbridge.server")
 UI_DIR = Path(__file__).parent / "ui"
@@ -19,6 +21,7 @@ UI_DIR = Path(__file__).parent / "ui"
 
 class UrlIn(BaseModel):
     url: str
+    add_playlist: bool = False      # also make a PodBridge playlist from a playlist link
 
 
 class YouTubeIn(BaseModel):
@@ -185,6 +188,17 @@ def create(app_core: App) -> FastAPI:
             raise HTTPException(404)
         return FileResponse(p)
 
+    @api.get("/api/resolve")
+    def resolve(url: str):
+        """What a pasted link is (song / album / playlist) and how many songs it holds."""
+        url = url.strip()
+        if not url.startswith(("http://", "https://")):
+            raise HTTPException(400, "Paste a Spotify or YouTube link")
+        try:
+            return core.downtify.preview(url)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+
     @api.post("/api/download")
     def download(body: UrlIn):
         url = body.url.strip()
@@ -194,9 +208,31 @@ def create(app_core: App) -> FastAPI:
             res = core.downtify.download(url)
         except RuntimeError as e:
             raise HTTPException(400, str(e))
+        songs = res.pop("songs", [])
         log.info("Queued %d song(s) from %s%s", res["queued"], res["name"] or url,
                  f" ({res['already']} already in library)" if res["already"] else "")
+        if body.add_playlist and songs:
+            res["playlist"] = core.follow_playlist(res["name"] or "Playlist", songs)
+            log.info("Playlist '%s' will be filled as the songs arrive", res["name"])
         return res
+
+    # ------------------------------------------------------------------ deleting songs
+    @api.post("/api/songs/delete")
+    def songs_delete(body: PathsIn):
+        """Delete songs from the library (Recycle Bin) and from the iPod(s) at the next sync."""
+        if not body.paths:
+            raise HTTPException(400, "Pick at least one song")
+        return core.delete_songs(body.paths)
+
+    @api.get("/api/songs/removed")
+    def songs_removed():
+        paths = core.removed_songs()
+        return {"count": len(paths)}
+
+    @api.post("/api/songs/purge-removed")
+    def songs_purge_removed():
+        """Delete every library song that was taken off the iPod."""
+        return core.delete_songs(core.removed_songs())
 
     @api.get("/api/search")
     def search(q: str):
@@ -236,6 +272,32 @@ def create(app_core: App) -> FastAPI:
         names = ", ".join(s.get("name", "") for s in body.songs[:3]) + ("…" if len(body.songs) > 3 else "")
         log.info("Queued %d song(s) from search: %s", res["queued"], names)
         return res
+
+    @api.get("/api/cookies")
+    def cookies_get():
+        try:
+            return core.downtify.cookies_status()
+        except RuntimeError as e:
+            raise HTTPException(502, str(e))
+
+    @api.post("/api/cookies")
+    async def cookies_set(request: Request):
+        """The raw body is a Netscape cookies.txt exported from a browser signed in to YouTube."""
+        data = await request.body()
+        if not data.strip():
+            raise HTTPException(400, "That file is empty")
+        import asyncio
+        try:
+            return await asyncio.to_thread(core.downtify.set_cookies, data)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+
+    @api.delete("/api/cookies")
+    def cookies_clear():
+        try:
+            return core.downtify.clear_cookies()
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
 
     @api.get("/api/queue")
     def queue():
@@ -347,6 +409,25 @@ def create(app_core: App) -> FastAPI:
         if not info or info["sha"] == config.load().get("app_update_skipped"):
             return {"show": False}
         return {"show": True, **info}
+
+    @api.get("/api/changelog")
+    def changelog():
+        """What changed since the last time the "What's new" popup was shown (once per update)."""
+        from . import selfupdate
+        info = selfupdate.whats_new(config.load().get("changelog_seen_rev") or "")
+        if info is None:
+            return {"show": False}
+        if not info["entries"]:
+            config.save({"changelog_seen_rev": info["to"]})   # nothing to tell (new install, branch switch)
+            return {"show": False}
+        return {"show": True, **info}
+
+    @api.post("/api/changelog/seen")
+    def changelog_seen(body: dict):
+        rev = str(body.get("to") or "")
+        if rev:
+            config.save({"changelog_seen_rev": rev})
+        return {"ok": True}
 
     @api.post("/api/updates/check")
     def updates_check():
@@ -762,7 +843,19 @@ def create(app_core: App) -> FastAPI:
 
     @api.post("/api/settings")
     def set_settings(body: dict):
-        return config.save(body)
+        before = config.load().get("cookies_browser", "")
+        if body.get("cookies_browser", before) not in ("", *COOKIE_BROWSERS):
+            raise HTTPException(400, "Unknown browser")
+        res = config.save(body)
+        if res.get("cookies_browser", "") != before:
+            threading.Thread(target=core.downtify.restart, name="downtify-restart", daemon=True).start()
+        return res
+
+    @api.post("/api/report-issue")
+    def report_issue():
+        import webbrowser
+        webbrowser.open("https://github.com/crazychicken0/PodBridge/issues/new")
+        return {"ok": True}
 
     @api.post("/api/open-library")
     def open_library():

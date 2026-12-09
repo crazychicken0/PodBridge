@@ -15,6 +15,47 @@ from .sync import SyncEngine
 log = logging.getLogger("podbridge.core")
 
 
+def recycle(path) -> bool:
+    """Move a file to the Recycle Bin (so a deletion can be undone); delete it if that's not possible."""
+    import ctypes
+    import os
+    from ctypes import wintypes
+
+    path = os.path.abspath(str(path))
+    if not os.path.exists(path):
+        return True
+    try:
+        class OP(ctypes.Structure):
+            _fields_ = [("hwnd", wintypes.HWND), ("func", wintypes.UINT), ("src", wintypes.LPCWSTR),
+                        ("dst", wintypes.LPCWSTR), ("flags", ctypes.c_ushort), ("aborted", wintypes.BOOL),
+                        ("maps", ctypes.c_void_p), ("title", wintypes.LPCWSTR)]
+        # FO_DELETE, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT
+        op = OP(None, 3, path + "\0", None, 0x40 | 0x10 | 0x400 | 0x4, False, None, None)
+        if ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not os.path.exists(path):
+            return True
+    except Exception:
+        log.debug("recycle failed for %s", path, exc_info=True)
+    try:
+        os.remove(path)
+        return True
+    except OSError as e:
+        log.warning("couldn't delete %s: %s", path, e)
+        return False
+
+
+def _prune_empty_dirs(d, stop) -> None:
+    """Remove folders left empty by a deletion, up to (not including) the library root."""
+    import os
+    from pathlib import Path
+    d, stop = Path(d), Path(stop)
+    while d != stop and stop in d.parents:
+        try:
+            os.rmdir(d)
+        except OSError:
+            return
+        d = d.parent
+
+
 class _RingHandler(logging.Handler):
     def __init__(self, buf):
         super().__init__(logging.INFO)
@@ -89,6 +130,11 @@ class App:
                     if first_time or lib_changed:
                         self._synced_drives.add(d)
                         self._lib_version_at_sync[d] = self.library.version
+                        try:
+                            from . import tray
+                            tray.notify("PodBridge", f"Syncing {info.name}…")
+                        except Exception:
+                            pass
                         self.run_sync(d)
             except Exception:
                 log.exception("device loop error")
@@ -237,6 +283,107 @@ class App:
         the next sync re-creates the copies already on an iPod."""
         from . import edits
         return edits.edit_tracks(self.state, self.library, paths, fields, lyrics, cover)
+
+    # ------------------------------------------------------------------ playlists from links
+    @staticmethod
+    def song_keys(s: dict) -> list[str]:
+        """Match keys under which a Downtify song may appear in the library."""
+        import re
+
+        from . import metadata
+        artists = s.get("artists") or ([s["artist"]] if s.get("artist") else [])
+        name = s.get("name") or ""
+        base = re.sub(r"\s*[\(\[].*?[\)\]]", "", name)
+        first = artists[0] if artists else ""
+        return [metadata.match_key(first, name), metadata.match_key(first, base),
+                metadata.match_key(", ".join(artists), name)]
+
+    def follow_playlist(self, name: str, songs: list[dict]) -> int:
+        """Make a PodBridge playlist from a pasted link's songs: it is created now with what the
+        library already has, and filled in as the downloads finish. Returns the playlist id."""
+        name = name.strip() or "Playlist"
+        existing = next((p for p in self.state.playlists() if p["name"].lower() == name.lower()), None)
+        pid = existing["id"] if existing else self.state.create_playlist(name)
+        self.library.version += 1
+        keys = [self.song_keys(s) for s in songs]
+
+        def collect() -> list[str]:
+            by_key = {t["key"]: t["path"] for t in self.state.all_tracks()}
+            out = []
+            for ks in keys:
+                p = next((by_key[k] for k in ks if k in by_key), None)
+                if p and p not in out:
+                    out.append(p)
+            return out
+
+        def fill(paths):
+            cur = self.state.playlist(pid)
+            if not cur:
+                return False                    # deleted meanwhile
+            merged = cur["items"] + [p for p in paths if p not in cur["items"]]
+            if merged != cur["items"]:
+                self.state.update_playlist(pid, items=merged)
+                self.library.version += 1
+            return True
+
+        def go():
+            quiet_since = None                 # since when nothing is downloading
+            deadline = time.time() + 3 * 3600
+            while time.time() < deadline and not self._stop.is_set():
+                try:
+                    if not self.sync.progress["running"]:
+                        self.library.scan()
+                    found = collect()
+                    if not fill(found):
+                        return
+                    busy = any(j["status"] in ("queued", "downloading") for j in self.downtify.queue())
+                    quiet_since = None if busy else (quiet_since or time.time())
+                    # done: everything is in, or the downloads ended and the last ones never showed up
+                    if len(found) >= len(songs) or (quiet_since and time.time() - quiet_since > 90):
+                        break
+                except Exception:
+                    log.exception("playlist follow failed")
+                self._stop.wait(10)
+            log.info("Playlist '%s': %d of %d song(s) in the library", name, len(collect()), len(songs))
+
+        threading.Thread(target=go, name="follow-playlist", daemon=True).start()
+        return pid
+
+    # ------------------------------------------------------------------ deleting songs
+    def delete_songs(self, paths: list[str]) -> dict:
+        """Delete songs from the library (to the Recycle Bin) and, at the next sync, from the iPods
+        they're on. Playlists lose them too."""
+        from pathlib import Path
+
+        lib = {t["path"].lower(): t["path"] for t in self.state.all_tracks()}
+        paths = [lib[p.lower()] for p in paths if p.lower() in lib]
+        if not paths:
+            return {"deleted": 0, "failed": 0}
+        # queue the iPod removal first: the sync matches by link, so it works once the file is gone
+        linked = {}
+        for row in self.state.q("SELECT path, device FROM links"):
+            linked.setdefault(row["path"].lower(), set()).add(row["device"])
+        for p in paths:
+            for d in linked.get(p.lower(), ()):
+                self.state.exclude(d, [p])
+        failed = []
+        for p in paths:
+            if not recycle(Path(p)):
+                failed.append(p)
+        gone = [p for p in paths if not Path(p).exists()]
+        self.state.remove_tracks(gone)
+        self.state.drop_from_playlists(gone)
+        for p in gone:
+            _prune_empty_dirs(Path(p).parent, self.library.root)
+        self.library.version += 1
+        self._wake.set()
+        log.info("Deleted %d song(s) from the library%s", len(gone), f" ({len(failed)} failed)" if failed else "")
+        return {"deleted": len(gone), "failed": len(failed)}
+
+    def removed_songs(self) -> list[str]:
+        """Library songs that were taken off an iPod (and aren't on any iPod now)."""
+        gone = {e["path"].lower() for e in self.state.exclusions()}
+        return [t["path"] for t in self.state.all_tracks() if t["path"].lower() in gone]
 
     def eject(self, drive: str) -> bool:
         if self.sync.progress["running"]:

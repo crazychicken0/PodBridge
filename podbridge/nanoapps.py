@@ -296,8 +296,16 @@ def install_companion(root: Path) -> list[str]:
 _latest: dict = {"at": 0.0, "tag": "", "hash": ""}
 
 
+def _bundle_digest(bundle: Path) -> str:
+    """One hash over what makes up an app: its code, icon and manifest (an icon-only change counts)."""
+    h = hashlib.sha1()
+    for name in ("app.hbapp", "icon.bin", "manifest.napp"):
+        h.update((bundle / name).read_bytes() if (bundle / name).exists() else b"-")
+    return h.hexdigest()
+
+
 def companion_latest(minutes: int = 60, force: bool = False) -> tuple[str, str]:
-    """(release tag, sha1 of its app.hbapp) of the newest GitHub release, re-checked every `minutes`
+    """(release tag, digest of its files) of the newest GitHub release, re-checked every `minutes`
     (0 = only when forced). ("", "") if GitHub can't be reached."""
     if not force and (minutes == 0 or (_latest["at"] and time.time() - _latest["at"] < minutes * 60)):
         return _latest["tag"], _latest["hash"]
@@ -309,8 +317,8 @@ def companion_latest(minutes: int = 60, force: bool = False) -> tuple[str, str]:
             z = Path(t) / "c.zip"
             z.write_bytes(data)
             extract(z, Path(t) / "pkg")
-            app = next((Path(t) / "pkg").rglob("app.hbapp"))
-            _latest.update(tag=rel.get("tag_name") or "", hash=hashlib.sha1(app.read_bytes()).hexdigest())
+            app = next((Path(t) / "pkg").rglob("app.hbapp")).parent
+            _latest.update(tag=rel.get("tag_name") or "", hash=_bundle_digest(app))
     except Exception as e:
         log.info("couldn't check for a Companion update: %s", e)
     return _latest["tag"], _latest["hash"]
@@ -323,9 +331,8 @@ def companion_update_available(root: Path, minutes: int = 60, force: bool = Fals
         return ""
     for b in installed_bundles(root):
         if b.lower() in (COMPANION_BUNDLE.lower(), "podbridge companion.nanoapp"):
-            f = root / "Apps" / b / "app.hbapp"
             try:
-                if hashlib.sha1(f.read_bytes()).hexdigest() != h:
+                if _bundle_digest(root / "Apps" / b) != h:
                     return tag or "new"
             except OSError:
                 return ""

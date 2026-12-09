@@ -43,6 +43,38 @@ def is_clone() -> bool:
         return False
 
 
+def head() -> str:
+    return _git("rev-parse", "HEAD").stdout.strip()
+
+
+def _previous_head() -> str:
+    """The commit HEAD was on before it last moved (from the reflog), '' if it never moved."""
+    now = head()
+    for line in _git("reflog", "--format=%H", "-n", "50").stdout.split():
+        if line and line != now:
+            return line
+    return ""
+
+
+def whats_new(seen: str) -> dict | None:
+    """The changes since the commit whose changelog was last shown: {"to", "entries": [commit titles]}. With nothing remembered yet, uses the commit before the last update (reflog).
+    None if there is nothing new (or this isn't a git clone)."""
+    try:
+        if not is_clone():
+            return None
+        now = head()
+        base = seen or _previous_head()
+        if not base or base == now:
+            return {"to": now, "entries": []}
+        if _git("merge-base", "--is-ancestor", base, now).returncode != 0:
+            return {"to": now, "entries": []}        # branch switch / rewound: nothing sensible to list
+        titles = _git("log", "--no-merges", "--format=%s", "-n", "40", f"{base}..{now}").stdout.splitlines()
+        return {"to": now, "entries": [t.strip() for t in titles if t.strip()]}
+    except Exception as e:
+        log.info("couldn't build the changelog: %s", e)
+        return None
+
+
 def _settings() -> tuple[str, int]:
     cfg = config.load()
     branch = cfg.get("update_branch")

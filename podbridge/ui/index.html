@@ -78,6 +78,12 @@ td.right button { padding: 3px 8px; font-size: 12px; }
 dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 0;
   width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
 dialog::backdrop { background: rgba(0,0,0,.45); }
+/* "What's new": as wide as its widest line, everything centered on that */
+#newDlg { width: fit-content; min-width: 280px; max-width: calc(100vw - 32px); }
+#newDlg .newbox { display: flex; flex-direction: column; align-items: center; padding: 24px 32px; }
+#newDlg h3 { margin: 0 0 14px; text-align: center; }
+#newDlg ul { margin: 0 0 22px; padding-left: 20px; text-align: left; line-height: 1.5; max-height: 50vh; overflow: auto; }
+#newDlg button { min-width: 110px; }
 .dlg { display: grid; grid-template-columns: 180px 1fr; gap: 16px; padding: 18px; }
 @media (max-width: 560px) { .dlg { grid-template-columns: 1fr; } }
 .dlg img { width: 180px; height: 180px; object-fit: cover; border-radius: 8px; background: var(--line); }
@@ -203,6 +209,7 @@ button.danger { color: var(--bad); }
   <h1>PodBridge</h1>
   <span class="sp"></span>
   <span id="dtPill" class="pill">Downtify…</span>
+  <button id="issueBtn" title="Open the GitHub issues page in your browser">Report an issue</button>
   <button id="settingsBtn" title="Settings">Settings</button>
 </header>
 
@@ -291,6 +298,7 @@ button.danger { color: var(--bad); }
       <button id="selEdit">Edit metadata</button>
       <button id="selRm">Remove from iPod</button>
       <button id="selBack" hidden>Put back on iPod</button>
+      <button id="selDel" class="danger">Delete</button>
       <span style="flex:1"></span>
       <button id="selClear">Clear selection</button>
     </div>
@@ -380,6 +388,35 @@ button.danger { color: var(--bad); }
     <div id="revBody"></div>
   </div>
 </dialog>
+<dialog id="songDlg">
+  <div style="padding:18px;max-width:440px">
+    <h3 style="margin:0 0 10px">Is this the right song?</h3>
+    <div class="row" style="gap:12px;align-items:flex-start;margin-bottom:12px">
+      <img id="songDlgCover" alt="" style="width:96px;height:96px;border-radius:6px;object-fit:cover;background:var(--panel2,#222)">
+      <div style="min-width:0">
+        <div id="songDlgTitle" style="font-weight:600;word-break:break-word"></div>
+        <div id="songDlgArtist" class="muted"></div>
+        <div id="songDlgMeta" class="small muted" style="margin-top:4px"></div>
+      </div>
+    </div>
+    <div class="small muted" style="margin-bottom:14px">Downtify finds the audio on YouTube Music, so it can occasionally pick a different version. Check the song in the Songs tab after it downloads, and delete it if it's wrong.</div>
+    <div class="row" style="justify-content:flex-end;gap:8px">
+      <button id="songDlgNo">Cancel</button>
+      <button id="songDlgYes" class="primary">Download</button>
+    </div>
+  </div>
+</dialog>
+<dialog id="plDlg">
+  <div style="padding:18px;max-width:440px">
+    <h3 id="plDlgTitle" style="margin:0 0 8px">Playlist</h3>
+    <p id="plDlgText" class="muted" style="margin:0 0 14px"></p>
+    <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
+      <button id="plDlgCancel">Cancel</button>
+      <button id="plDlgSongs">Just the songs</button>
+      <button id="plDlgBoth" class="primary">Songs and playlist</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="promoDlg">
   <div style="padding:18px;max-width:420px">
     <h3 id="promoTitle" style="margin:0 0 8px">Try the PodBridge Companion app</h3>
@@ -390,6 +427,13 @@ button.danger { color: var(--bad); }
       <button id="promoLater">Not now</button>
       <button id="promoGo" class="primary">Install on iPod</button>
     </div>
+  </div>
+</dialog>
+<dialog id="newDlg">
+  <div class="newbox">
+    <h3>What's new in PodBridge</h3>
+    <ul id="newList"></ul>
+    <button class="primary" id="newClose">Got it</button>
   </div>
 </dialog>
 <dialog id="updDlg">
@@ -430,6 +474,26 @@ button.danger { color: var(--bad); }
     <label class="chk"><input type="checkbox" id="s_sync_playlists"> Sync playlists both ways</label>
     <label class="small muted" style="display:block;margin-top:10px">FireWire GUID override (only if the nano 7G isn't recognised): <code>E=000A27001234ABCD</code></label>
     <input type="text" id="s_guid" placeholder="drive letter = 16 hex digits" style="margin-top:4px">
+    <h4 style="margin:16px 0 6px">Downloads</h4>
+    <div class="small muted" style="margin-bottom:6px">If songs fail with “Sign in to confirm you're not a bot”, YouTube is blocking the download. Add a <code>cookies.txt</code> exported from a browser that's signed in to YouTube (e.g. with the “Get cookies.txt LOCALLY” extension).</div>
+    <div class="row small" style="gap:8px;margin-bottom:6px">
+      <label class="muted" for="s_cookies_browser">Or use the cookies of</label>
+      <select id="s_cookies_browser">
+        <option value="">no browser</option>
+        <option value="firefox">Firefox</option>
+        <option value="chrome">Chrome</option>
+        <option value="edge">Edge</option>
+        <option value="brave">Brave</option>
+        <option value="chromium">Chromium</option>
+        <option value="opera">Opera</option>
+        <option value="vivaldi">Vivaldi</option>
+      </select>
+    </div>
+    <div class="small muted" style="margin-bottom:6px">Firefox is the most reliable. Chrome and Edge often can't be read while they're open, or at all on recent versions. Saving restarts the downloader.</div>
+    <div class="row small" style="gap:8px"><button type="button" id="ckPick">Add cookies.txt…</button><button type="button" id="ckClear" hidden>Remove</button><span id="ckMsg" class="muted"></span></div>
+    <input type="file" id="ckFile" accept=".txt,text/plain" hidden>
+    <h4 style="margin:16px 0 6px">Cleanup</h4>
+    <div class="row small"><button type="button" id="purgeRemoved">Delete songs removed from the iPod</button><span id="purgeMsg" class="muted"></span></div>
     <h4 style="margin:16px 0 6px">Videos &amp; Jellyfin</h4>
     <label class="chk"><input type="checkbox" id="s_videos_to_ipod"> Copy videos to the iPod (nano 7G only)</label>
     <label class="small muted">Jellyfin server address</label>
@@ -540,6 +604,18 @@ async function refreshStatus() {
   if (s.library.version !== libVersion) { libVersion = s.library.version; loadLibrary(); loadPlaylists(); }
 }
 
+// A short, readable reason for a failed download (yt-dlp's raw messages are walls of text).
+function errorText(msg) {
+  msg = String(msg || "");
+  if (/not a bot|sign in to confirm/i.test(msg)) return "YouTube blocked the download. Add cookies in Settings → Downloads.";
+  if (/age|confirm your age/i.test(msg) && /restrict|verify/i.test(msg)) return "Age-restricted: add cookies in Settings → Downloads.";
+  if (/video unavailable|not available|private video|removed/i.test(msg)) return "That audio isn't available on YouTube.";
+  if (/ffmpeg/i.test(msg)) return "ffmpeg problem: " + msg.replace(/^Error:\s*/i, "").slice(0, 160);
+  if (/429|too many requests/i.test(msg)) return "YouTube is rate-limiting this PC. Try again later.";
+  const clean = msg.replace(/^Error:\s*/i, "").replace(/^ERROR:\s*(\[\w+\]\s*\S+:\s*)?/i, "").split("\n")[0].trim();
+  return clean ? clean.slice(0, 200) : "The download failed with no details. See downtify.log in your PodBridge folder.";
+}
+
 async function refreshQueue() {
   let q = [];
   try { q = await api("/api/queue"); } catch {}
@@ -549,8 +625,9 @@ async function refreshQueue() {
     <div class="q">
       ${j.cover ? `<img src="${esc(j.cover)}" alt="">` : `<img alt="">`}
       <div class="t"><div>${esc(j.title)}</div><div class="small muted">${esc(j.artist)}</div></div>
-      <div class="small ${j.status === "error" ? "err" : "muted"}" title="${esc(j.message)}">
-        ${j.status === "downloading" ? Math.round(j.progress) + "%" : esc(j.status)}</div>
+      <div class="small ${j.status === "error" ? "err" : "muted"}" title="${esc(j.message)}" style="max-width:55%;text-align:right">
+        ${j.status === "downloading" ? Math.round(j.progress) + "%" : esc(j.status)}${j.status === "error"
+          ? `<div style="word-break:break-word">${esc(errorText(j.message))}</div>` : ""}</div>
     </div>`).join("") + (done ? `<div class="small muted" style="padding-top:6px">${done} finished</div>` : "");
 }
 
@@ -597,6 +674,18 @@ async function removeFromIpod(paths) {
       "The copy in your PodBridge library stays, and you can put it back later.")) return false;
   await api("/api/ipod/remove", { method: "POST", body: JSON.stringify({ paths }) });
   await loadLibrary();
+  return true;
+}
+
+async function deleteSongs(paths) {
+  const n = paths.length;
+  if (!n || !confirm(`Delete ${n === 1 ? "this song" : n + " songs"} from PodBridge and from the iPod?\n\n` +
+      "The file goes to the Recycle Bin, it's taken out of your playlists, and it's deleted from the iPod at the next sync.")) return false;
+  try {
+    const r = await api("/api/songs/delete", { method: "POST", body: JSON.stringify({ paths }) });
+    if (r.failed) alert(`${r.failed} song${r.failed === 1 ? "" : "s"} couldn't be deleted (is it playing or open in another program?).`);
+  } catch (err) { alert(err.message); return false; }
+  await loadLibrary(); loadPlaylists();
   return true;
 }
 
@@ -1201,6 +1290,7 @@ async function showTrack(t) {
           <select id="trkPl">${playlists.map(p => `<option value="${p.id}" ${p.id === lastPl ? "selected" : ""}>${esc(p.name)}</option>`).join("")}<option value="new">New playlist…</option></select>
           <button id="trkAdd" data-path="${esc(t.path)}">Add to playlist</button>
           ${ipodBtn(t)}
+          <button class="danger" data-songdel="${esc(t.path)}">Delete</button>
           <button data-edit="${esc(t.path)}">Edit metadata</button>
           <span style="flex:1"></span>
           <button onclick="this.closest('dialog').close()">Close</button>
@@ -1331,6 +1421,12 @@ document.addEventListener("click", async e => {
     if (await removeFromIpod(paths)) { selected.clear(); renderLibrary(); }
     return;
   }
+  if (e.target.id === "selDel") {
+    if (await deleteSongs([...selected])) { selected.clear(); renderLibrary(); }
+    return;
+  }
+  const sd = e.target.closest("[data-songdel]");
+  if (sd) { if (await deleteSongs([sd.dataset.songdel])) sd.closest("dialog")?.close(); return; }
   const nb = e.target.closest("[data-napps]");
   if (nb) { e.stopPropagation(); installFromStore(nb.dataset.napps, nb); return; }
   const sa = e.target.closest("[data-storeapp]");
@@ -1527,14 +1623,89 @@ $("#dlForm").addEventListener("submit", async e => {
   $("#dlBtn").disabled = true;
   $("#dlMsg").textContent = "Looking up link…";
   try {
-    const r = await api("/api/download", { method: "POST", body: JSON.stringify({ url }) });
+    const info = await api("/api/resolve?url=" + encodeURIComponent(url));
+    let add_playlist = false;
+    if (info.song && !(await confirmSong(info.song))) { $("#dlMsg").textContent = ""; $("#dlBtn").disabled = false; return; }
+    if (info.kind === "playlist") {
+      const choice = await askPlaylist(info);
+      if (!choice) { $("#dlMsg").textContent = ""; $("#dlBtn").disabled = false; return; }
+      add_playlist = choice === "both";
+      $("#dlMsg").textContent = "Queueing songs…";
+    }
+    const r = await api("/api/download", { method: "POST", body: JSON.stringify({ url, add_playlist }) });
     $("#dlMsg").textContent = `Queued ${r.queued} song${r.queued === 1 ? "" : "s"}${r.name ? " from " + r.name : ""}` +
-      (r.already ? ` · ${r.already} already in library` : "");
+      (r.already ? ` · ${r.already} already in library` : "") +
+      (r.playlist ? " · playlist added, it fills as songs finish" : "");
     $("#dlUrl").value = "";
+    if (r.playlist) loadPlaylists();
   } catch (err) { $("#dlMsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; }
   $("#dlBtn").disabled = false;
   refreshQueue();
 });
+
+// A pasted song link: show what it is before downloading, in case Downtify found the wrong song.
+function confirmSong(s) {
+  const dlg = $("#songDlg"), m = Math.floor(s.duration / 60), sec = String(s.duration % 60).padStart(2, "0");
+  $("#songDlgCover").src = s.cover || "";
+  $("#songDlgTitle").textContent = s.title + (s.explicit ? " 🅴" : "");
+  $("#songDlgArtist").textContent = s.artists;
+  $("#songDlgMeta").textContent = [s.album, s.year, s.duration ? `${m}:${sec}` : ""].filter(Boolean).join(" · ");
+  return new Promise(resolve => {
+    let ok = false;
+    $("#songDlgYes").onclick = () => { ok = true; dlg.close(); };
+    $("#songDlgNo").onclick = () => dlg.close();
+    dlg.addEventListener("close", () => resolve(ok), { once: true });
+    dlg.showModal();
+  });
+}
+
+// A pasted playlist link: download just the songs, or also keep the playlist in PodBridge.
+function askPlaylist(info) {
+  const dlg = $("#plDlg");
+  $("#plDlgTitle").textContent = `Add the playlist “${info.name || "Playlist"}”?`;
+  $("#plDlgText").textContent = `This link is a playlist with ${info.count} song${info.count === 1 ? "" : "s"}. ` +
+    "Download just the songs, or also add the playlist to PodBridge (and your iPod)?";
+  return new Promise(resolve => {
+    let choice = null;
+    const pick = c => () => { choice = c; dlg.close(); };
+    $("#plDlgCancel").onclick = pick(null);
+    $("#plDlgSongs").onclick = pick("songs");
+    $("#plDlgBoth").onclick = pick("both");
+    dlg.addEventListener("close", () => resolve(choice), { once: true });
+    dlg.showModal();
+  });
+}
+
+async function showCookies() {
+  try {
+    const c = await api("/api/cookies");
+    $("#ckMsg").textContent = c.configured ? " Cookies are set." : " No cookies set.";
+    $("#ckClear").hidden = !c.configured;
+  } catch { $("#ckMsg").textContent = ""; }
+}
+$("#ckPick").onclick = () => $("#ckFile").click();
+$("#ckFile").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try {
+    await api("/api/cookies", { method: "POST", body: await f.text() });
+    await showCookies();
+  } catch (err) { $("#ckMsg").innerHTML = ` <span class="err">${esc(err.message)}</span>`; }
+};
+$("#ckClear").onclick = async () => { await api("/api/cookies", { method: "DELETE" }); showCookies(); };
+
+$("#purgeRemoved").onclick = async () => {
+  const msg = $("#purgeMsg");
+  const { count } = await api("/api/songs/removed");
+  if (!count) { msg.textContent = " No songs have been removed from the iPod."; return; }
+  if (!confirm(`Delete ${count} song${count === 1 ? "" : "s"} that you removed from the iPod?\n\n` +
+      "The files go to the Recycle Bin and are taken out of your playlists.")) return;
+  try {
+    const r = await api("/api/songs/purge-removed", { method: "POST" });
+    msg.textContent = ` Deleted ${r.deleted} song${r.deleted === 1 ? "" : "s"}` + (r.failed ? `, ${r.failed} failed` : "") + ".";
+  } catch (err) { msg.innerHTML = ` <span class="err">${esc(err.message)}</span>`; }
+  loadLibrary(); loadPlaylists();
+};
 
 $("#ytForm").addEventListener("submit", async e => {
   e.preventDefault();
@@ -1566,6 +1737,7 @@ $("#jfTest").onclick = async () => {
 $("#search").addEventListener("input", renderLibrary);
 $("#openLib").onclick = () => api("/api/open-library", { method: "POST" });
 
+$("#issueBtn").onclick = () => api("/api/report-issue", { method: "POST" });
 $("#settingsBtn").onclick = async () => {
   const s = await api("/api/settings");
   $("#s_library_dir").value = s.library_dir;
@@ -1575,8 +1747,9 @@ $("#settingsBtn").onclick = async () => {
   $("#s_guid").value = Object.entries(s.firewire_guid_overrides || {}).map(([k, v]) => `${k}=${v}`).join(", ");
   $("#s_update_branch").value = s.update_branch || "main";
   $("#s_update_check_minutes").value = String(s.update_check_minutes ?? 60);
+  $("#s_cookies_browser").value = s.cookies_browser || "";
   settingsBranch = $("#s_update_branch").value;
-  $("#jfTestMsg").textContent = ""; $("#updCheckMsg").textContent = "";
+  $("#jfTestMsg").textContent = ""; $("#updCheckMsg").textContent = ""; $("#purgeMsg").textContent = ""; showCookies();
   $("#setDlg").showModal();
 };
 async function saveSettings() {
@@ -1594,6 +1767,7 @@ async function saveSettings() {
     jellyfin_url: $("#s_jellyfin_url").value.trim(), jellyfin_api_key: $("#s_jellyfin_api_key").value.trim(),
     jellyfin_user: $("#s_jellyfin_user").value.trim(),
     update_branch: $("#s_update_branch").value, update_check_minutes: Number($("#s_update_check_minutes").value),
+    cookies_browser: $("#s_cookies_browser").value,
     firewire_guid_overrides: g }) });
   libVersion = -1;
   if ($("#s_update_branch").value !== settingsBranch) runUpdateCheck();   // new branch: look right away
@@ -1693,6 +1867,21 @@ $("#updGo").onclick = async () => {
   }
 };
 setTimeout(checkUpdate, 3000); setInterval(checkUpdate, 60000);
+
+// ---- "What's new": once after each update
+let newTo = "";
+async function showChangelog() {
+  let c; try { c = await api("/api/changelog"); } catch { return; }
+  if (!c.show) return;
+  newTo = c.to;
+  $("#newList").innerHTML = c.entries.map(t => `<li>${esc(t)}</li>`).join("");
+  $("#newDlg").showModal();
+}
+$("#newClose").onclick = async () => {
+  await api("/api/changelog/seen", { method: "POST", body: JSON.stringify({ to: newTo }) }).catch(() => {});
+  $("#newDlg").close();
+};
+showChangelog();
 
 refreshStatus(); refreshQueue(); refreshVideoJobs(); loadPlaylists(); refreshFill();
 setInterval(refreshStatus, 1500);
