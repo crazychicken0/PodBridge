@@ -836,14 +836,30 @@ def create(app_core: App) -> FastAPI:
     # ------------------------------------------------------------------ metadata check + review
     @api.get("/api/review")
     def review_status():
-        return core.review_status() | {"unchecked": len(core.state.unreviewed_tracks())}
+        return core.review_status() | {"unchecked": len(core.state.unreviewed_tracks()),
+                                       "total_songs": len(core.state.all_tracks())}
 
     @api.post("/api/review/check")
-    def review_check(body: PlaylistIn | None = None):
+    def review_check(body: PlaylistIn | None = None, recheck: bool = False):
         try:
-            return core.check_metadata((body.items or None) if body else None)
+            return core.check_metadata((body.items or None) if body else None, recheck)
         except RuntimeError as e:
             raise HTTPException(409, str(e))
+
+    @api.post("/api/review/cleanup")
+    def review_cleanup(body: PlaylistIn | None = None):
+        try:
+            return core.cleanup_titles((body.items or None) if body else None)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+
+    @api.get("/api/cleanup/info")
+    def cleanup_info():
+        from . import cleanup
+        cfg = config.load()
+        av = cleanup.models()
+        return {"ollama": bool(av), "models": av, "model": cleanup.pick_model(av) if cfg.get("cleanup_use_llm", True) else "",
+                "unchecked": len(core.state.untitled_checked_tracks())}
 
     @api.post("/api/review/stop")
     def review_stop():

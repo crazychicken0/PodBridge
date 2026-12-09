@@ -398,6 +398,73 @@ def itunes_search(term: str, limit: int = 15) -> list[dict]:
     return []
 
 
+def _deezer_detail(r: dict) -> dict:
+    """Fill in year, track/disc numbers and album size for a Deezer hit (one extra request each)."""
+    try:
+        t = _http().get(f"https://api.deezer.com/track/{r['_id']}").json()
+        r = dict(r, releaseDate=t.get("release_date") or "", trackNumber=t.get("track_position") or 0,
+                 discNumber=t.get("disk_number") or 0)
+        alb = t.get("album") or {}
+        if alb.get("id"):
+            a = _http().get(f"https://api.deezer.com/album/{alb['id']}").json()
+            r["trackCount"] = a.get("nb_tracks") or 0
+            g = (a.get("genres") or {}).get("data") or []
+            if g:
+                r["primaryGenreName"] = g[0].get("name", "")
+            r["collectionArtistName"] = (a.get("artist") or {}).get("name", "")
+            r["discCount"] = max([x.get("disk_number", 1) for x in (a.get("tracks") or {}).get("data", [])] or [0])
+    except Exception as e:
+        log.info("Deezer detail failed: %s", e)
+    return r
+
+
+def deezer_search(term: str, limit: int = 15) -> list[dict]:
+    """Deezer's public search (no key), shaped like iTunes results so suggest() can treat them alike."""
+    try:
+        r = _http().get("https://api.deezer.com/search", params={"q": term, "limit": limit})
+        data = r.json().get("data", []) if r.status_code == 200 else []
+    except Exception as e:
+        log.info("Deezer lookup failed for %r: %s", term, e)
+        return []
+    out = []
+    for d in data:
+        alb = d.get("album") or {}
+        out.append({"artistName": (d.get("artist") or {}).get("name", ""), "trackName": d.get("title", ""),
+                    "collectionName": alb.get("title", ""), "artworkUrl100": alb.get("cover_xl") or alb.get("cover_big"),
+                    "_id": d.get("id"), "_detail": _deezer_detail})
+    return out
+
+
+_mb_last = [0.0]
+
+
+def musicbrainz_search(term: str, limit: int = 10) -> list[dict]:
+    """MusicBrainz recordings (1 request a second allowed), shaped like iTunes results. No cover art."""
+    import time
+    wait = _mb_last[0] + 1.1 - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    try:
+        r = _http().get("https://musicbrainz.org/ws/2/recording",
+                        params={"query": term, "fmt": "json", "limit": limit})
+        data = r.json().get("recordings", []) if r.status_code == 200 else []
+    except Exception as e:
+        log.info("MusicBrainz lookup failed for %r: %s", term, e)
+        return []
+    finally:
+        _mb_last[0] = time.monotonic()
+    out = []
+    for d in data:
+        if d.get("score", 0) < 85:
+            continue
+        credit = "".join((c.get("name", "") + c.get("joinphrase", "")) for c in d.get("artist-credit", []))
+        for rel in d.get("releases", [])[:1] or [{}]:
+            out.append({"artistName": credit, "trackName": d.get("title", ""), "collectionName": rel.get("title", ""),
+                        "releaseDate": rel.get("date", ""),
+                        "trackNumber": 0})
+    return out
+
+
 def lookup_itunes(artist: str, title: str, album: str = "") -> dict:
     """Cover art (600x600) + year + album/genre/track numbers from the iTunes Search API."""
     if not artist or not title:
@@ -530,7 +597,7 @@ def _album_exists(artist: str, album: str) -> bool:
                for x in res)
 
 
-def suggest(path: str | Path, *, want_lyrics: bool = True) -> dict:
+def suggest(path: str | Path, *, want_lyrics: bool = True, progress=None) -> dict:
     """Compare a song's tags with the iTunes Store listing (and LRCLIB for lyrics) and
     return proposed changes for the user to review:
       {"current": {...}, "changes": {field: new}, "cover": bytes|None, "lyrics": str|None,
@@ -546,11 +613,16 @@ def suggest(path: str | Path, *, want_lyrics: bool = True) -> dict:
     if not info["title"] or info.get("title_from_filename") and not info["artist"]:
         return out
     mine_alt = bool(_ALT.search(info["title"]))
-    cands = []
-    if info["artist"]:
-        cands = itunes_search(f"{info['artist']} {info['title']}")
     best = None
-    if cands:
+    source = ""
+    # iTunes first; niche songs it doesn't have are looked up on Deezer, then MusicBrainz
+    for source, fetch in (("the iTunes Store", itunes_search), ("Deezer", deezer_search),
+                          ("MusicBrainz", musicbrainz_search)):
+        if not info["artist"]:
+            break
+        if progress:
+            progress(f"searching {source}")
+        cands = fetch(f"{info['artist']} {info['title']}")
         ok = [r for r in cands
               if _title_close(r.get("trackName", ""), info["title"])
               and _artist_close(r.get("artistName", ""), info["artist"])
@@ -565,9 +637,13 @@ def suggest(path: str | Path, *, want_lyrics: bool = True) -> dict:
                 return (bool(re.search(r"-\s*(single|ep)$", c, re.I)),
                         (r.get("collectionArtistName") or "").lower() == "various artists")
             best = same[0] if same else sorted(ok, key=rank)[0]
+            if best.get("_detail"):
+                best = best["_detail"](best)
+            break
     ch = out["changes"]
+    out["source"] = source if best else ""
     if best:
-        out["match"] = f"{best.get('artistName', '')} - {best.get('trackName', '')} ({best.get('collectionName', '')})"
+        out["match"] =f"{best.get('artistName', '')} - {best.get('trackName', '')} ({best.get('collectionName', '')})"
         s_artist = best.get("artistName", "")
         s_album = best.get("collectionName", "")
         # a misspelled title ("Precepice" -> "Precipice"); store extras like "(Parody of ...)" don't count
@@ -609,8 +685,14 @@ def suggest(path: str | Path, *, want_lyrics: bool = True) -> dict:
         out["cover"] = _folder_cover(path)
     if want_lyrics and not info["lyrics"]:
         a = ch.get("artist", info["artist"])
-        out["lyrics"] = _sidecar_lyrics(path) or lookup_lyrics(a, info["title"], ch.get("album", info["album"]),
-                                                               info["duration_ms"]) or None
+        out["lyrics"] = _sidecar_lyrics(path) or None
+        out["lyrics_source"] = "a .lrc/.txt file next to the song" if out["lyrics"] else ""
+        if not out["lyrics"]:
+            if progress:
+                progress("looking for lyrics on LRCLIB")
+            out["lyrics"] = lookup_lyrics(a, info["title"], ch.get("album", info["album"]),
+                                          info["duration_ms"]) or None
+            out["lyrics_source"] = "LRCLIB" if out["lyrics"] else ""
     return out
 
 
