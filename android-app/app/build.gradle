@@ -57,3 +57,6 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9'
 }
+
+tasks.named('preBuild') { dependsOn stagePython }
+tasks.configureEach { if (it.name.endsWith('PythonSources')) { it.dependsOn stagePython } }
