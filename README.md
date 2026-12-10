@@ -13,15 +13,19 @@ YouTube Music. The UI is a local web page at http://127.0.0.1:8737.
 
 Needs Windows, [uv](https://docs.astral.sh/uv/), git, ffmpeg and [Deno](https://deno.com/) on PATH (Deno lets yt-dlp decode YouTube audio) and Node.js (only for Downtify's own web UI).
 
-```powershell
+```
 git clone https://github.com/crazychicken0/PodBridge.git
 cd PodBridge
-.\setup.ps1
+setup.bat
 ```
 
-`setup.ps1` creates the Python environment in `%USERPROFILE%\PodBridge` and installs Downtify. Re-run it any time to
-update. Then double-click **PodBridge.vbs** to start. To run it hidden at Windows sign-in, so plugging in the iPod
-always syncs, run `install-startup.ps1` once.
+Or download the ZIP from GitHub, extract it and double-click **setup.bat**. It creates the Python environment in
+`%USERPROFILE%\PodBridge` and installs Downtify; re-run it any time to update. If it stops, it names the tool that's
+missing: install it and run it again. Then double-click **PodBridge.vbs** to start. To run it hidden at Windows
+sign-in, so plugging in the iPod always syncs, run `install-startup.bat` once.
+
+On Linux run `./setup.sh` instead (same tools needed) and start with `~/PodBridge/venv/bin/python -m podbridge`.
+The iPod features are developed and tested on Windows only.
 
 ## What it does
 
