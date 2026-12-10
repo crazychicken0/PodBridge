@@ -164,6 +164,15 @@ def convert(src: str | Path, dst: str | Path, *, progress=None, cancel=None) -> 
     return dst
 
 
+def audio_peak(path: str | Path) -> float | None:
+    """Loudest sample of the first audio track in dB (0 = full scale; above 0 the iPod clips it)."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", str(path), "-map", "0:a:0", "-vn",
+                        "-af", "astats=measure_perchannel=Peak_level:measure_overall=none", "-f", "null", "-"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=_NO_WINDOW)
+    peaks = [float(x) for x in re.findall(r"Peak level dB:\s*(-?\d+\.?\d*|-?inf)", r.stderr) if "inf" not in x]
+    return max(peaks) if peaks else None
+
+
 def reconvert_in_place(path: str | Path, *, progress=None, cancel=None) -> Path:
     """Re-encode a library .m4v with the current settings (audio limiter ...), keeping its tags
     and cover, and replace the file."""

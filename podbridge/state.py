@@ -72,6 +72,9 @@ CREATE TABLE IF NOT EXISTS meta_reviews (
 -- Library videos that were re-encoded: the old copy on each iPod is replaced at the next sync.
 CREATE TABLE IF NOT EXISTS reconverted (path TEXT PRIMARY KEY, at REAL);
 
+-- Loudest audio peak (dB, decoded) of each library video, to find ones that clip on the iPod.
+CREATE TABLE IF NOT EXISTS video_audit (path TEXT PRIMARY KEY, mtime REAL, size INTEGER, peak REAL);
+
 -- Same idea for the title cleanup: songs whose title and artist were looked at.
 CREATE TABLE IF NOT EXISTS title_reviews (
     path TEXT PRIMARY KEY, mtime REAL, size INTEGER, decision TEXT, at REAL
@@ -357,6 +360,12 @@ class State:
             return
         self.x("INSERT OR REPLACE INTO meta_reviews VALUES (?,?,?,?,?)",
                (path, st.st_mtime, st.st_size, decision, time.time()))
+
+    def audited(self) -> dict[str, tuple]:
+        return {r["path"]: (r["mtime"], r["size"], r["peak"]) for r in self.q("SELECT * FROM video_audit")}
+
+    def set_audit(self, path: str, mtime: float, size: int, peak: float):
+        self.x("INSERT OR REPLACE INTO video_audit VALUES (?,?,?,?)", (path, mtime, size, peak))
 
     def mark_reconverted(self, path: str):
         self.x("INSERT OR REPLACE INTO reconverted VALUES (?,?)", (path, time.time()))

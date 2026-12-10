@@ -498,6 +498,19 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <div id="srBody" class="eps"></div>
   </div>
 </dialog>
+<dialog id="hissDlg">
+  <div style="padding:18px;max-width:480px">
+    <h3 style="margin:0 0 10px">Some videos may hiss on your iPod</h3>
+    <div class="small" style="margin-bottom:10px">Loud music videos can have audio that is slightly beyond the loudest level a player can reproduce. Computers play it fine, but the iPod cuts it off, which causes a sharp hiss in one ear for a fraction of a second. iTunes and older versions of PodBridge both had this problem, because they converted videos without leaving any headroom.</div>
+    <div class="small" style="margin-bottom:10px">PodBridge now limits the peaks when it converts. <b id="hissCount"></b> of your videos look affected:</div>
+    <ul id="hissList" class="small muted" style="margin:0 0 12px;padding-left:20px;max-height:140px;overflow:auto"></ul>
+    <div class="small muted" id="hissMsg" style="margin-bottom:10px">Re-encoding rewrites the video files and replaces them on the iPod at the next sync. You can also do this later, or for every video, in Settings → Videos.</div>
+    <div class="row" style="justify-content:flex-end;gap:8px">
+      <button id="hissLater">Not now</button>
+      <button id="hissFix" class="primary">Re-encode these videos</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="checkDlg">
   <div style="padding:18px;max-width:420px">
     <h3 style="margin:0 0 10px">Check metadata</h3>
@@ -662,6 +675,9 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <input type="text" id="s_jellyfin_user" style="margin:4px 0 8px">
     <label class="chk"><input type="checkbox" id="s_jellyfin_server_transcode"> Let the server shrink videos before downloading (much smaller downloads)</label>
     <div class="row small"><button type="button" id="jfTest">Test connection</button><span id="jfTestMsg" class="muted"></span></div>
+    <h4 style="margin:16px 0 6px">Fix hissing video audio</h4>
+    <div class="small muted" style="margin-bottom:6px">Loud videos converted by iTunes or by older PodBridge versions can make a sharp hiss on the iPod. This re-encodes every video in your library with the fix, then replaces them on the iPod at the next sync. It takes a few minutes per video and the files are rewritten in place.</div>
+    <div class="row small"><button type="button" id="reconvAll">Re-encode all videos…</button><span id="reconvMsg" class="muted"></span></div>
     </div>
     <div class="setpane" data-setpane="updates" hidden>
     <h4 style="margin:0 0 6px">Updates</h4>
@@ -1370,6 +1386,43 @@ async function startCleanup(paths) {
   } catch (err) { alert(err.message); }
   refreshFill();
 }
+
+// ---- one-time notice about videos that clip on the iPod, and the "re-encode all" button
+let hissLoud = [];
+async function checkHiss() {
+  let h; try { h = await api("/api/videos/hiss"); } catch { return; }
+  if (h.seen) return;
+  if (!h.audit.finished || h.audit.running) { setTimeout(checkHiss, 20000); return; }     // still measuring: ask again later
+  if (!h.loud.length) { await api("/api/videos/hiss/seen", { method: "POST" }).catch(() => {}); return; }
+  hissLoud = h.loud;
+  $("#hissCount").textContent = h.loud.length;
+  $("#hissList").innerHTML = h.loud.slice(0, 50).map(v => `<li>${esc(v.title)}</li>`).join("") + (h.loud.length > 50 ? `<li>…and ${h.loud.length - 50} more</li>` : "");
+  $("#hissDlg").showModal();
+  api("/api/videos/hiss/seen", { method: "POST" }).catch(() => {});      // only ever show it once
+}
+async function startReconvert(onlyLoud) {
+  try { await api("/api/videos/reconvert-all", { method: "POST", body: JSON.stringify({ only_loud: onlyLoud }) }); }
+  catch (err) { alert(err.message); return; }
+  watchReconvert();
+}
+let reconvTimer = null;
+function watchReconvert() {
+  clearInterval(reconvTimer);
+  const tick = async () => {
+    let s; try { s = await api("/api/videos/reconvert"); } catch { return; }
+    const msg = s.running ? `Re-encoding ${s.done + 1} of ${s.total}: ${s.current}` : (s.total ? `Done: ${s.done} re-encoded${s.errors.length ? ", " + s.errors.length + " failed" : ""}. The iPod copies are replaced by the sync.` : "");
+    $("#reconvMsg").textContent = msg;
+    $("#hissMsg").textContent = s.running ? msg : $("#hissMsg").textContent;
+    if (!s.running) { clearInterval(reconvTimer); if ($("#hissDlg").open && s.total) $("#hissDlg").close(); }
+  };
+  tick(); reconvTimer = setInterval(tick, 2000);
+}
+$("#hissFix").onclick = () => { $("#hissFix").disabled = true; startReconvert(true).finally(() => { $("#hissFix").disabled = false; }); };
+$("#hissLater").onclick = () => $("#hissDlg").close();
+$("#reconvAll").onclick = () => {
+  if (confirm("Re-encode every video in your library? This rewrites the files and can take a long time for movies. They are replaced on the iPod at the next sync.")) startReconvert(false);
+};
+setTimeout(checkHiss, 4000);
 
 function askCheck() {
   const f = rv.status || {};
