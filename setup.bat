@@ -13,6 +13,10 @@ for %%T in (uv git ffmpeg) do (
     where %%T >nul 2>nul
     if errorlevel 1 (
         echo ERROR: %%T is not installed or not on PATH.
+        echo If you did install it: close this window and open setup.bat again ^(PATH is only read when a program starts^),
+        echo and check that typing "where %%T" in a new Command Prompt finds it. If it does not, the folder
+        echo containing %%T.exe ^(for ffmpeg, its "bin" folder^) still has to be added to PATH.
+        echo Easy installs: winget install astral-sh.uv / Git.Git / Gyan.FFmpeg / DenoLand.Deno
         goto :fail
     )
 )

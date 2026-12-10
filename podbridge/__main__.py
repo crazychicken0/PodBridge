@@ -1,4 +1,4 @@
-"""Start PodBridge:  python -m podbridge [--background] [--browser]"""
+"""Start PodBridge:  python -m podbridge [--background]"""
 from __future__ import annotations
 
 import argparse
@@ -28,14 +28,14 @@ def main():
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
     ap = argparse.ArgumentParser(prog="podbridge")
     ap.add_argument("--background", action="store_true", help="no window (e.g. when started with Windows)")
-    ap.add_argument("--browser", action="store_true", help="open in the default browser instead of an app window")
+    ap.add_argument("--browser", action="store_true", help="(kept for old shortcuts; PodBridge always opens in the browser)")
     args = ap.parse_args()
 
     port = int(config.load()["ui_port"])
     url = f"http://127.0.0.1:{port}/"
     if _port_busy(port):  # already running: just show it
         if not args.background:
-            _show(url, args.browser, None)
+            webbrowser.open(url)
         return
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s",
@@ -63,32 +63,18 @@ def main():
         os._exit(0)
 
     from . import tray
+
     tray.start(lambda: webbrowser.open(url), quit_app)
 
     try:
-        if args.background:
-            t.join()
-        else:
-            _show(url, args.browser, t)
+        if not args.background:
+            webbrowser.open(url)
+        t.join()          # runs until Exit is chosen from the tray icon
     except KeyboardInterrupt:
         pass
     finally:
         server.should_exit = True
         core.stop()
-
-
-def _show(url: str, browser: bool, server_thread):
-    if not browser:
-        try:
-            import webview  # pywebview: a real app window (Edge WebView2)
-            webview.create_window("PodBridge", url, width=1240, height=820, min_size=(420, 500))
-            webview.start()
-            return  # closing the window quits the app
-        except ImportError:
-            pass
-    webbrowser.open(url)
-    if server_thread is not None:
-        server_thread.join()
 
 
 if __name__ == "__main__":
