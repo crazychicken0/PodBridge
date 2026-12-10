@@ -12,3 +12,8 @@ state.db
 # machine-specific shortcut
 *.lnk
 android/build/
+
+android-app/build/
+android-app/app/build/
+android-app/.gradle/
+android-app/local.properties
