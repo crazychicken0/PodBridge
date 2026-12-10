@@ -208,11 +208,14 @@ public class MainActivity extends Activity {
             return;
         }
 
+        say("opening the device...");
         conn = usb.openDevice(d);
         if (conn == null) throw new Exception("openDevice returned null");
+        say("opened.");
         say("");
         say(String.format("== Mass storage: config #%d, interface %d (sub %d proto 0x%02X) ==", mscConfigIndex, msc.getId(),
                 msc.getInterfaceSubclass(), msc.getInterfaceProtocol()));
+        say("claiming the interface...");
         boolean claimed = conn.claimInterface(msc, true);
         say("claimInterface (force, detaches any kernel driver): " + claimed);
         if (!claimed && mscConfigIndex >= 0) {
@@ -236,6 +239,7 @@ public class MainActivity extends Activity {
             return;
         }
 
+        say("resetting the mass-storage interface...");
         int r = conn.controlTransfer(0x21, 0xFF, 0, ifaceId, null, 0, 3000);   // bulk-only mass storage reset
         say("BOT reset: " + r);
         byte[] lun = new byte[1];
