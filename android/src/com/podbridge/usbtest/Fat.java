@@ -4,7 +4,11 @@ import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Minimal read-only FAT32 reader on top of MainActivity's SCSI block reads. */
+/**
+ * Minimal read-only FAT32 reader on top of MainActivity's SCSI block reads.
+ * Everything is addressed in bytes, because the iPod's disk has 4096-byte blocks
+ * (and the FAT32 volume's own sector size may differ from the device's block size).
+ */
 class Fat {
     static class Entry {
         String name;
@@ -13,56 +17,85 @@ class Fat {
     }
 
     private final MainActivity disk;
-    private long part;          // first sector of the FAT32 volume
+    private long volOff;                 // byte offset of the FAT32 volume on the device
     private int bps, spc;
-    private long fatStart, dataStart;
+    private long fatStartB, dataStartB, clusterB;
     long rootCluster;
 
     Fat(MainActivity d) {
         disk = d;
     }
 
+    private static boolean looksLikeFat32(byte[] b) {
+        if (b.length < 512) return false;
+        int bps = (b[11] & 0xFF) | ((b[12] & 0xFF) << 8);
+        int spc = b[13] & 0xFF;
+        int nfats = b[16] & 0xFF;
+        long fatSz = MainActivity.le32(b, 36) & 0xFFFFFFFFL;
+        boolean pow2 = bps >= 512 && bps <= 4096 && (bps & (bps - 1)) == 0;
+        boolean spcOk = spc > 0 && (spc & (spc - 1)) == 0;
+        return pow2 && spcOk && (nfats == 1 || nfats == 2) && fatSz > 0;
+    }
+
+    private static String hex(byte[] b, int o, int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = o; i < o + n && i < b.length; i++) sb.append(String.format("%02X ", b[i] & 0xFF));
+        return sb.toString();
+    }
+
     void mount() throws Exception {
-        byte[] s0 = disk.readBlocks(0, 1);
-        if ((s0[510] & 0xFF) != 0x55 || (s0[511] & 0xFF) != 0xAA) throw new Exception("sector 0 has no 55AA signature");
-        part = 0;
-        boolean isBoot = (s0[0] & 0xFF) == 0xEB || (s0[0] & 0xFF) == 0xE9;
-        if (!isBoot) {                                   // MBR: use the first partition
-            part = MainActivity.le32(s0, 0x1BE + 8) & 0xFFFFFFFFL;
-            disk.say(String.format("MBR: partition 1 type 0x%02X starts at sector %d", s0[0x1BE + 4] & 0xFF, part));
+        byte[] s0 = disk.readBytes(0, 4096);
+        disk.say("sector 0 starts: " + hex(s0, 0, 16));
+        disk.say("signature at 510: " + hex(s0, 510, 2) + " (expect 55 AA)");
+        volOff = -1;
+        if (looksLikeFat32(s0)) {
+            volOff = 0;
+            disk.say("sector 0 is itself a FAT32 boot sector (no partition table)");
+        } else {
+            for (int i = 0; i < 4 && volOff < 0; i++) {
+                int e = 0x1BE + 16 * i;
+                int type = s0[e + 4] & 0xFF;
+                long lba = MainActivity.le32(s0, e + 8) & 0xFFFFFFFFL;
+                long len = MainActivity.le32(s0, e + 12) & 0xFFFFFFFFL;
+                disk.say(String.format("partition %d: type 0x%02X start LBA %d length %d  (%s)", i + 1, type, lba, len, hex(s0, e, 16)));
+                if (type == 0 || lba == 0) continue;
+                long[] units = {disk.bs, 512};          // the table may count 4096-byte or 512-byte sectors
+                for (long u : units) {
+                    byte[] b = disk.readBytes(lba * u, 4096);
+                    if (looksLikeFat32(b)) {
+                        volOff = lba * u;
+                        disk.say("  FAT32 boot sector found at byte offset " + volOff + " (LBA counted in " + u + "-byte units)");
+                        break;
+                    }
+                }
+            }
         }
-        byte[] b = disk.readBlocks(part, 1);
+        if (volOff < 0) throw new Exception("no FAT32 volume found (see the sector dump above)");
+
+        byte[] b = disk.readBytes(volOff, 4096);
         bps = (b[11] & 0xFF) | ((b[12] & 0xFF) << 8);
         spc = b[13] & 0xFF;
         int resv = (b[14] & 0xFF) | ((b[15] & 0xFF) << 8);
         int nfats = b[16] & 0xFF;
         long fatSz = MainActivity.le32(b, 36) & 0xFFFFFFFFL;
         rootCluster = MainActivity.le32(b, 44) & 0xFFFFFFFFL;
-        if (bps == 0 || spc == 0 || fatSz == 0) throw new Exception("not a FAT32 boot sector");
-        fatStart = part + resv;
-        dataStart = fatStart + nfats * fatSz;
-        disk.say("FAT32: " + bps + " bytes/sector, " + spc + " sectors/cluster, root cluster " + rootCluster
-                + ", label '" + MainActivity.ascii(b, 71, 11).trim() + "'");
+        fatStartB = volOff + (long) resv * bps;
+        dataStartB = fatStartB + (long) nfats * fatSz * bps;
+        clusterB = (long) spc * bps;
+        disk.say("FAT32: " + bps + " bytes/sector, " + spc + " sectors/cluster (" + clusterB + " B), root cluster "
+                + rootCluster + ", label '" + MainActivity.ascii(b, 71, 11).trim() + "'");
     }
 
-    private long lastFatSector = -1;
-    private byte[] fatCache;
-
     private long next(long cluster) throws Exception {
-        long off = cluster * 4;
-        long sec = fatStart + off / bps;
-        if (sec != lastFatSector) {
-            fatCache = disk.readBlocks(sec, 1);
-            lastFatSector = sec;
-        }
-        return (MainActivity.le32(fatCache, (int) (off % bps)) & 0x0FFFFFFFL);
+        byte[] e = disk.readBytes(fatStartB + cluster * 4, 4);
+        return MainActivity.le32(e, 0) & 0x0FFFFFFFL;
     }
 
     byte[] readChain(long cluster, long limit) throws Exception {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         int guard = 0;
         while (cluster >= 2 && cluster < 0x0FFFFFF8L && o.size() < limit && guard++ < 100000) {
-            byte[] c = disk.readBlocks(dataStart + (cluster - 2) * spc, spc);
+            byte[] c = disk.readBytes(dataStartB + (cluster - 2) * clusterB, (int) clusterB);
             o.write(c, 0, c.length);
             cluster = next(cluster);
         }

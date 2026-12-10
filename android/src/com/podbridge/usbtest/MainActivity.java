@@ -367,6 +367,15 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    /** Reads any byte range, however it lines up with the device's blocks. */
+    byte[] readBytes(long off, int len) throws Exception {
+        long first = off / bs, last = (off + len - 1) / bs;
+        byte[] blocks = readBlocks(first, (int) (last - first + 1));
+        byte[] out = new byte[len];
+        System.arraycopy(blocks, (int) (off - first * bs), out, 0, len);
+        return out;
+    }
+
     // ------------------------------------------------------------------ helpers
 
     static long be32(byte[] b, int o) {
