@@ -724,6 +724,27 @@ def create(app_core: App) -> FastAPI:
     def jf_test():
         return _jf_call(lambda jf: {"users": jf.users(), "user_id": jf.uid})
 
+    @api.get("/api/jellyfin/music")
+    def jf_music():
+        """Music libraries on the server and the folders they read from, for picking the mirror folder."""
+        return _jf_call(lambda jf: jf.music_libraries())
+
+    @api.get("/api/jellyfin/mirror")
+    def jf_mirror_status():
+        return core.jfm
+
+    @api.post("/api/jellyfin/mirror")
+    def jf_mirror_start():
+        try:
+            return core.mirror_jellyfin()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @api.post("/api/jellyfin/mirror/stop")
+    def jf_mirror_stop():
+        core.jfm["stop"] = True
+        return core.jfm
+
     @api.get("/api/jellyfin/search")
     def jf_search(q: str = "", types: str = "Movie,Series", start: int = 0):
         allowed = {"Movie", "Series", "Episode", "MusicVideo", "Video"}

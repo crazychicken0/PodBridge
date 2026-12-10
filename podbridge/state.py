@@ -70,6 +70,8 @@ CREATE TABLE IF NOT EXISTS meta_reviews (
 );
 
 -- Library videos that were re-encoded: the old copy on each iPod is replaced at the next sync.
+-- Files PodBridge copied into the Jellyfin music folder (see jfmirror.py).
+CREATE TABLE IF NOT EXISTS jf_mirror (src TEXT PRIMARY KEY, dest TEXT, size INTEGER, mtime REAL);
 CREATE TABLE IF NOT EXISTS reconverted (path TEXT PRIMARY KEY, at REAL);
 
 -- Loudest audio peak (dB, decoded) of each library video, to find ones that clip on the iPod.

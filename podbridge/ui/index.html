@@ -675,6 +675,12 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <input type="text" id="s_jellyfin_user" style="margin:4px 0 8px">
     <label class="chk"><input type="checkbox" id="s_jellyfin_server_transcode"> Let the server shrink videos before downloading (much smaller downloads)</label>
     <div class="row small"><button type="button" id="jfTest">Test connection</button><span id="jfTestMsg" class="muted"></span></div>
+    <h4 style="margin:16px 0 6px">Mirror music to Jellyfin</h4>
+    <div class="small muted" style="margin-bottom:6px">Jellyfin can't take uploads through its API, so PodBridge copies every song into a folder your Jellyfin music library reads from (a local folder, or a network share / mapped drive), then asks Jellyfin to rescan. Songs you remove from PodBridge are removed from that folder too; other files there are never touched.</div>
+    <label class="chk"><input type="checkbox" id="s_jellyfin_mirror"> Keep a copy of my library in Jellyfin</label>
+    <label class="small muted">Folder Jellyfin's music library reads from (as this PC sees it)</label>
+    <input type="text" id="s_jellyfin_mirror_dir" placeholder="\\\\server\\music  or  D:\\JellyfinMusic" style="margin:4px 0 8px">
+    <div class="row small"><button type="button" id="jfMirrorNow">Mirror now</button><button type="button" id="jfFindMusic">Find Jellyfin's music folders</button><span id="jfMirrorMsg" class="muted"></span></div>
     <h4 style="margin:16px 0 6px">Fix hissing video audio</h4>
     <div class="small muted" style="margin-bottom:6px">Loud videos converted by iTunes or by older PodBridge versions can make a sharp hiss on the iPod. This re-encodes every video in your library with the fix, then replaces them on the iPod at the next sync. It takes a few minutes per video and the files are rewritten in place.</div>
     <div class="row small"><button type="button" id="reconvAll">Re-encode all videos…</button><span id="reconvMsg" class="muted"></span></div>
@@ -2031,6 +2037,36 @@ $("#jfTest").onclick = async () => {
   } catch (err) { $("#jfTestMsg").innerHTML = ` <span class="err">${esc(err.message)}</span>`; }
 };
 
+let jfmTimer = null;
+async function watchMirror() {
+  clearTimeout(jfmTimer);
+  let s; try { s = await api("/api/jellyfin/mirror"); } catch { return; }
+  const el = $("#jfMirrorMsg");
+  if (s.running) {
+    el.textContent = ` Copying ${s.done}/${s.total}${s.current ? " · " + s.current : ""}`;
+    jfmTimer = setTimeout(watchMirror, 1000);
+  } else if (s.message) {
+    el.innerHTML = " " + esc(s.message) + (s.errors.length ? ` <span class="err">· ${s.errors.length} failed: ${esc(s.errors[0])}</span>` : "");
+  }
+}
+$("#jfMirrorNow").onclick = async () => {
+  $("#jfMirrorMsg").textContent = " Saving…";
+  await saveSettings();
+  try { await api("/api/jellyfin/mirror", { method: "POST" }); watchMirror(); }
+  catch (err) { $("#jfMirrorMsg").innerHTML = ` <span class="err">${esc(err.message)}</span>`; }
+};
+$("#jfFindMusic").onclick = async () => {
+  $("#jfMirrorMsg").textContent = " Asking Jellyfin…";
+  await saveSettings();
+  try {
+    const libs = await api("/api/jellyfin/music");
+    $("#jfMirrorMsg").innerHTML = libs.length
+      ? " Jellyfin reads music from: " + libs.map(l => `${esc(l.name)} (${l.paths.map(esc).join(", ") || "no folder"})`).join("; ") +
+        " — enter that folder as this PC sees it (e.g. its network share)."
+      : " Jellyfin has no music library yet. Add one in Dashboard → Libraries, pointing at the folder above.";
+  } catch (err) { $("#jfMirrorMsg").innerHTML = ` <span class="err">${esc(err.message)}</span>`; }
+};
+
 $("#search").addEventListener("input", renderLibrary);
 $("#openLib").onclick = () => api("/api/open-library", { method: "POST" });
 
@@ -2056,7 +2092,8 @@ $("#settingsBtn").onclick = async () => {
   const s = await api("/api/settings");
   $("#s_library_dir").value = s.library_dir;
   for (const k of ["auto_sync", "push_to_ipod", "pull_from_ipod", "fetch_missing_metadata", "videos_to_ipod",
-                   "jellyfin_server_transcode", "sync_playlists"]) $("#s_" + k).checked = !!s[k];  for (const k of ["jellyfin_url", "jellyfin_api_key", "jellyfin_user"]) $("#s_" + k).value = s[k] || "";
+                   "jellyfin_server_transcode", "sync_playlists", "jellyfin_mirror"]) $("#s_" + k).checked = !!s[k];  for (const k of ["jellyfin_url", "jellyfin_api_key", "jellyfin_user", "jellyfin_mirror_dir"]) $("#s_" + k).value = s[k] || "";
+  $("#jfMirrorMsg").textContent = ""; watchMirror();
   $("#s_guid").value = Object.entries(s.firewire_guid_overrides || {}).map(([k, v]) => `${k}=${v}`).join(", ");
   $("#s_update_branch").value = s.update_branch || "main";
   $("#s_update_check_minutes").value = String(s.update_check_minutes ?? 60);
@@ -2091,6 +2128,7 @@ async function saveSettings() {
     sync_playlists: $("#s_sync_playlists").checked,
     jellyfin_url: $("#s_jellyfin_url").value.trim(), jellyfin_api_key: $("#s_jellyfin_api_key").value.trim(),
     jellyfin_user: $("#s_jellyfin_user").value.trim(),
+    jellyfin_mirror: $("#s_jellyfin_mirror").checked, jellyfin_mirror_dir: $("#s_jellyfin_mirror_dir").value.trim(),
     update_branch: $("#s_update_branch").value, update_check_minutes: Number($("#s_update_check_minutes").value),
     cookies_browser: $("#s_cookies_browser").value, theme: $("#s_theme").value,
     cleanup_use_llm: $("#s_cleanup_use_llm").checked, cleanup_model: $("#s_cleanup_model").value,

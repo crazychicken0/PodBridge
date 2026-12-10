@@ -69,6 +69,25 @@ class Jellyfin:
             self._uid = (pick or users[0])["id"]
         return self._uid
 
+    def music_libraries(self) -> list[dict]:
+        """Jellyfin's music libraries and the folders they read from (as the server sees them)."""
+        out = []
+        for f in self._get("/Library/VirtualFolders"):
+            if (f.get("CollectionType") or "").lower() == "music":
+                out.append({"name": f.get("Name", ""), "paths": f.get("Locations") or []})
+        return out
+
+    def refresh_library(self) -> None:
+        """Ask the server to rescan its libraries (needs an administrator's API key)."""
+        try:
+            r = self.http.post("/Library/Refresh")
+        except httpx.HTTPError as e:
+            raise JellyfinError(f"Can't reach Jellyfin at {self.url}: {e}") from e
+        if r.status_code in (401, 403):
+            raise JellyfinError("Jellyfin wouldn't start a library scan: the API key needs to belong to an administrator.")
+        if r.status_code >= 400:
+            raise JellyfinError(f"Jellyfin error {r.status_code} on /Library/Refresh")
+
     # ------------------------------------------------------------------ browse
     @staticmethod
     def _item(i: dict) -> dict:

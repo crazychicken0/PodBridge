@@ -91,6 +91,9 @@ class App:
         self.review = {"running": False, "done": 0, "total": 0, "current": "", "stop": False, "checked": 0,
                        "items": [], "next_id": 0, "applied": 0, "kept": 0}
         self._seen_version, self._seen_at = -1, 0.0
+        self.jfm = {"running": False, "done": 0, "total": 0, "current": "", "copied": 0, "removed": 0,
+                    "errors": [], "message": "", "finished_at": 0.0, "stop": False}
+        self._jfm_version = None      # library version last mirrored
 
     # ------------------------------------------------------------------ lifecycle
     def start(self):
@@ -154,9 +157,64 @@ class App:
                     res = self.library.scan()
                     if res["added"]:
                         self._wake.set()
+                cfg = config.load()
+                if cfg.get("jellyfin_mirror") and cfg.get("jellyfin_mirror_dir") \
+                        and self.library.version != self._jfm_version and not self.jfm["running"]:
+                    self.mirror_jellyfin()
             except Exception:
                 log.exception("library scan error")
             self._stop.wait(20)
+
+    def mirror_jellyfin(self) -> dict:
+        """Copy every library song into the Jellyfin music folder, then ask Jellyfin to rescan."""
+        from . import jfmirror
+        from .jellyfin import Jellyfin, JellyfinError
+        if self.jfm["running"]:
+            return self.jfm
+        cfg = config.load()
+        root = jfmirror.check_folder(cfg.get("jellyfin_mirror_dir", ""), config.library_dir())   # ValueError -> caller
+        version = self.library.version
+        self.jfm.update(running=True, done=0, total=0, current="", copied=0, removed=0, errors=[],
+                        message="Copying songs…", stop=False)
+
+        def prog(n, total, title):
+            self.jfm.update(done=n, total=total, current=title)
+
+        def go():
+            try:
+                res = jfmirror.mirror(self.state, self.library.tracks(), root, prog, lambda: self.jfm["stop"])
+                self.jfm.update(copied=res["copied"], removed=res["removed"], errors=res["errors"][:20])
+                msg = f"{res['copied']} copied, {res['removed']} removed, {res['kept']} already there"
+                if self.jfm["stop"]:
+                    msg = "Stopped. " + msg
+                elif cfg.get("jellyfin_url") and cfg.get("jellyfin_api_key"):
+                    if res["copied"] or res["removed"]:
+                        try:
+                            jf = Jellyfin(cfg["jellyfin_url"], cfg["jellyfin_api_key"], cfg.get("jellyfin_user", ""))
+                            try:
+                                jf.refresh_library()
+                                msg += "; Jellyfin is rescanning"
+                            finally:
+                                jf.close()
+                        except JellyfinError as e:
+                            msg += f"; couldn't start the Jellyfin rescan ({e})"
+                    if not res["errors"]:
+                        self._jfm_version = version
+                else:
+                    msg += "; no Jellyfin address/API key set, so it will find the files on its next scheduled scan"
+                    if not res["errors"]:
+                        self._jfm_version = version
+                self.jfm["message"] = msg
+                log.info("Jellyfin mirror: %s", msg)
+            except Exception as e:
+                log.exception("Jellyfin mirror failed")
+                self.jfm["message"] = f"Failed: {e}"
+                self._jfm_version = version     # don't retry every 20 s; "Mirror now" tries again
+            finally:
+                self.jfm.update(running=False, finished_at=time.time())
+
+        threading.Thread(target=go, name="jf-mirror", daemon=True).start()
+        return self.jfm
 
     def _rescan_now(self):
         try:
