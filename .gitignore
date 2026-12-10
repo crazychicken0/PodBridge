@@ -11,3 +11,4 @@ state.db
 
 # machine-specific shortcut
 *.lnk
+android/build/
