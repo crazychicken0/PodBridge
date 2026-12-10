@@ -218,7 +218,9 @@ class SyncEngine:
             result["removed"] = len(comp.removed_ids) if comp else 0
             removed_ids: set[str] = set(comp.removed_ids) if comp else set()
             did_backup = bool(comp and comp.backed_up)
-            doomed = [l for l in self.state.links(dev.serial) if _pkey(l["path"]) in self._excl]
+            # re-encoded library videos: take the old copy off so the new one is added below
+            redo = {_pkey(p) for p in self.state.reconverted_paths()}
+            doomed = [l for l in self.state.links(dev.serial) if _pkey(l["path"]) in self._excl | redo]
             if doomed and hasattr(backend, "remove_item"):
                 self._p(phase="Backing up iPod database")
                 backup_device_db(dev)
@@ -389,6 +391,7 @@ class SyncEngine:
                         ipod_id = backend.add_video(src, read_tags(src))
                         budget -= size
                         self.state.link(dev.serial, ipod_id, str(src), v["key"])
+                        self.state.clear_reconverted(str(src))
                         result["videos"] += 1
                         backend.commit()       # videos are big: commit each one
                     except Exception as e:

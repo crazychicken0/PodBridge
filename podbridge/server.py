@@ -846,6 +846,40 @@ def create(app_core: App) -> FastAPI:
         except RuntimeError as e:
             raise HTTPException(409, str(e))
 
+    @api.post("/api/videos/reconvert")
+    def videos_reconvert(body: PathsIn):
+        try:
+            return core.reconvert_videos(body.paths)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+
+    @api.post("/api/videos/reconvert-all")
+    def videos_reconvert_all(body: dict | None = None):
+        """Every library video (or only the loud ones) is re-encoded; the iPod copies are replaced."""
+        only_loud = bool((body or {}).get("only_loud"))
+        paths = [v["path"] for v in (core.loud_videos() if only_loud else core.library.videos())
+                 if Path(v["path"]).exists() and v["path"].lower().endswith((".m4v", ".mp4"))]
+        if not paths:
+            raise HTTPException(404, "No videos to re-encode")
+        try:
+            return core.reconvert_videos(paths)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+
+    @api.get("/api/videos/hiss")
+    def videos_hiss():
+        loud = core.loud_videos()
+        return {"seen": bool(config.load().get("hiss_notice_seen")), "audit": core.audit, "loud": loud}
+
+    @api.post("/api/videos/hiss/seen")
+    def videos_hiss_seen():
+        config.save({"hiss_notice_seen": True})
+        return {"ok": True}
+
+    @api.get("/api/videos/reconvert")
+    def videos_reconvert_status():
+        return core.reconv
+
     @api.post("/api/review/cleanup")
     def review_cleanup(body: PlaylistIn | None = None):
         try:

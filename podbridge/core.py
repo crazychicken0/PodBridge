@@ -5,6 +5,7 @@ import collections
 import logging
 import threading
 import time
+from pathlib import Path
 
 from . import config, devices
 from .downtify import Downtify
@@ -85,6 +86,8 @@ class App:
         self._lib_version_at_sync: dict[str, int] = {}
         self._stop = threading.Event()
         self._wake = threading.Event()
+        self.audit = {"running": False, "done": 0, "total": 0, "finished": False}
+        self.reconv = {"running": False, "done": 0, "total": 0, "current": "", "errors": []}
         self.review = {"running": False, "done": 0, "total": 0, "current": "", "stop": False, "checked": 0,
                        "items": [], "next_id": 0, "applied": 0, "kept": 0}
         self._seen_version, self._seen_at = -1, 0.0
@@ -94,6 +97,7 @@ class App:
         threading.Thread(target=self.downtify.start, name="downtify", daemon=True).start()
         threading.Thread(target=self._device_loop, name="devices", daemon=True).start()
         threading.Thread(target=self._library_loop, name="library", daemon=True).start()
+        threading.Thread(target=self._audit_loop, name="video-audit", daemon=True).start()
 
     def stop(self):
         self._stop.set()
@@ -179,6 +183,81 @@ class App:
             return res
 
         threading.Thread(target=go, name="sync", daemon=True).start()
+
+    HISS_DB = 0.0           # decoded audio above this clips on the iPod (a sharp hiss)
+
+    def _audit_loop(self):
+        """Measure the loudest audio peak of every library video (once per file, in the background),
+        to find videos made before PodBridge limited peaks before AAC. Re-checks for new files."""
+        from . import video
+        self._stop.wait(30)
+        while not self._stop.is_set():
+            try:
+                done = self.state.audited()
+                todo = []
+                for v in self.library.videos():
+                    try:
+                        st = Path(v["path"]).stat()
+                    except OSError:
+                        continue
+                    d = done.get(v["path"])
+                    if not d or abs(d[0] - st.st_mtime) > 0.001 or d[1] != st.st_size:
+                        todo.append((v["path"], st))
+                self.audit.update(running=bool(todo), done=0, total=len(todo))
+                for path, st in todo:
+                    if self._stop.is_set():
+                        break
+                    while self.reconv["running"] or self.sync.progress["running"]:
+                        self._stop.wait(5)       # don't compete with encoding or syncing
+                    peak = video.audio_peak(path)
+                    self.state.set_audit(path, st.st_mtime, st.st_size, peak if peak is not None else -99.0)
+                    self.audit["done"] += 1
+            except Exception:
+                log.exception("video audio audit failed")
+            self.audit["running"] = False
+            self.audit["finished"] = True
+            self._stop.wait(1800)
+
+    def loud_videos(self) -> list[dict]:
+        done = self.state.audited()
+        out = []
+        for v in self.library.videos():
+            d = done.get(v["path"])
+            if d and d[2] > self.HISS_DB:
+                out.append({"path": v["path"], "title": v["title"], "peak": round(d[2], 1)})
+        return out
+
+    def reconvert_videos(self, paths: list[str], sync_after: bool = True) -> dict:
+        """Re-encode library videos with the current audio settings and replace the copies on the
+        iPod(s) at the next sync. Runs in the background; progress is in self.reconv."""
+        from . import video
+        r = self.reconv
+        if r["running"]:
+            raise RuntimeError("Videos are already being re-encoded")
+        r.update(running=True, done=0, total=len(paths), current="", errors=[])
+
+        def go():
+            try:
+                for p in paths:
+                    r["current"] = Path(p).stem
+                    try:
+                        video.reconvert_in_place(p)
+                        self.state.mark_reconverted(p)
+                    except Exception as e:
+                        log.exception("re-encode failed: %s", p)
+                        r["errors"].append(f"{Path(p).name}: {e}")
+                    r["done"] += 1
+                self.library.scan_videos()
+                if sync_after:
+                    for drive in list(self.ipods):
+                        if not self.sync.progress["running"]:
+                            self.run_sync(drive)
+            finally:
+                r["running"] = False
+                r["current"] = ""
+
+        threading.Thread(target=go, name="reconvert", daemon=True).start()
+        return dict(r)
 
     # ------------------------------------------------------------------ metadata check + review
     def check_metadata(self, paths: list[str] | None = None, recheck: bool = False) -> dict:
