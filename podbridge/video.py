@@ -133,6 +133,10 @@ def convert(src: str | Path, dst: str | Path, *, progress=None, cancel=None) -> 
             "-c:v", "libx264", "-profile:v", "baseline", "-level:v", "3.0", "-preset", "medium",
             "-b:v", f"{VIDEO_KBPS}k", "-maxrate", f"{int(VIDEO_KBPS * 1.5)}k", "-bufsize", f"{VIDEO_KBPS * 2}k",
             "-x264-params", "ref=1:bframes=0:cabac=0",
+            # Loud music often decodes above full scale after AAC (+1..3 dB). A computer plays that as
+            # float, but the iPod's decoder hard-clips it: a sharp hiss for a split second. Downmix to
+            # stereo first, then hold peaks at -3 dBFS with a limiter before encoding (the AAC encoder adds up to ~2 dB).
+            "-af", "aformat=channel_layouts=stereo,alimiter=limit=0.7:attack=3:release=40:level=disabled",
             "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ac", "2", "-ar", "48000",
             "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
             "-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-nostats", str(tmp)]
