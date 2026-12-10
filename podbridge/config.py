@@ -46,7 +46,6 @@ DEFAULTS = {
     "update_branch": "main",           # which GitHub branch PodBridge updates from: "main" or "dev"
     "theme": "system",                  # system | light-modern | dark-modern | light-classic | dark-classic
     "cookies_browser": "",              # yt-dlp reads YouTube cookies from this browser ("" = none)
-    "close_to_tray": True,              # closing the window keeps PodBridge running in the tray
     "cleanup_use_llm": True,            # title cleanup asks a local Ollama model about parts the rules don't know
     "cleanup_model": "",                # "" = the best installed model
     "ollama_url": "http://127.0.0.1:11434",

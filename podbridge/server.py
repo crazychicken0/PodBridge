@@ -846,11 +846,6 @@ def create(app_core: App) -> FastAPI:
         except RuntimeError as e:
             raise HTTPException(409, str(e))
 
-    @api.post("/api/show-window")
-    def show_window():
-        f = getattr(core, "show_window", None)
-        return {"shown": bool(f and f())}
-
     @api.post("/api/review/cleanup")
     def review_cleanup(body: PlaylistIn | None = None):
         try:
