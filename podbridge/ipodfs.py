@@ -176,7 +176,12 @@ class Stage:
             return
         m = self.manifest.get(rel)
         if m and m[0] == "placeholder" and self.local(rel).stat().st_size == 0 and m[1] > 0:
+            # keep only one song's worth of the iPod's music in the stage at a time
+            last = getattr(self, "_last", None)
+            if last is not None and last != rel and self.local(last).exists():
+                open(self.local(last), "wb").close()
             self.remote.read_to(rel, self.local(rel))
+            self._last = rel
 
     # ------------------------------------------------------------------ push
     def plan(self) -> dict:

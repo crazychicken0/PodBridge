@@ -43,7 +43,7 @@ def init(files_dir: str, library_dir: str) -> None:
     os.environ["HOME"] = str(files_dir)
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
     from podbridge import config, fsx
-    config.save({"library_dir": library_dir, "pull_from_ipod": False, "videos_to_ipod": False,
+    config.save({"library_dir": library_dir, "pull_from_ipod": True, "videos_to_ipod": False,
                  "fetch_missing_metadata": True, "mp3_bitrate": "320k", "keep_backups": 3})
     fsx.transcode = _transcode
     _patch_ytdlp()
@@ -254,7 +254,7 @@ def _sync(usb, guid_override="") -> None:
             stop.set()
         if result.get("error") or engine.progress.get("error"):
             raise RuntimeError(str(result.get("error") or engine.progress.get("error")))
-        say(f"Sync done: {result.get('pushed', 0)} added to the iPod"
+        say(f"Sync done: {result.get('pulled', 0)} copied from the iPod, {result.get('pushed', 0)} added to the iPod"
             + (f", {len(result['errors'])} problem(s)" if result.get("errors") else ""))
         for e in result.get("errors", [])[:5]:
             say("  " + str(e))
