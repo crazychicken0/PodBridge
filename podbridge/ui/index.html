@@ -620,6 +620,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <label class="chk"><input type="checkbox" id="s_pull_from_ipod"> Copy songs that are only on the iPod to the library</label>
     <label class="chk"><input type="checkbox" id="s_fetch_missing_metadata"> Fill in missing cover art, lyrics and year online (LRCLIB, iTunes Search)</label>
     <label class="chk"><input type="checkbox" id="s_sync_playlists"> Sync playlists both ways</label>
+    <label class="chk"><input type="checkbox" id="s_close_to_tray"> Closing the window keeps PodBridge running in the tray (takes effect next start)</label>
     <h4 style="margin:14px 0 4px">Title cleanup</h4>
     <label class="chk"><input type="checkbox" id="s_cleanup_use_llm"> Ask a local AI model (Ollama) about parts the rules can't judge, like “[From …]” tags</label>
     <div class="row small" style="gap:8px;margin-top:4px">
@@ -2005,6 +2006,7 @@ $("#settingsBtn").onclick = async () => {
   $("#s_library_dir").value = s.library_dir;
   for (const k of ["auto_sync", "push_to_ipod", "pull_from_ipod", "fetch_missing_metadata", "videos_to_ipod",
                    "jellyfin_server_transcode", "sync_playlists"]) $("#s_" + k).checked = !!s[k];
+  $("#s_close_to_tray").checked = s.close_to_tray !== false;
   for (const k of ["jellyfin_url", "jellyfin_api_key", "jellyfin_user"]) $("#s_" + k).value = s[k] || "";
   $("#s_guid").value = Object.entries(s.firewire_guid_overrides || {}).map(([k, v]) => `${k}=${v}`).join(", ");
   $("#s_update_branch").value = s.update_branch || "main";
@@ -2042,7 +2044,7 @@ async function saveSettings() {
     jellyfin_user: $("#s_jellyfin_user").value.trim(),
     update_branch: $("#s_update_branch").value, update_check_minutes: Number($("#s_update_check_minutes").value),
     cookies_browser: $("#s_cookies_browser").value, theme: $("#s_theme").value,
-    cleanup_use_llm: $("#s_cleanup_use_llm").checked, cleanup_model: $("#s_cleanup_model").value,
+    close_to_tray: $("#s_close_to_tray").checked, cleanup_use_llm: $("#s_cleanup_use_llm").checked, cleanup_model: $("#s_cleanup_model").value,
     firewire_guid_overrides: g }) });
   libVersion = -1;
   if ($("#s_update_branch").value !== settingsBranch) runUpdateCheck();   // new branch: look right away
