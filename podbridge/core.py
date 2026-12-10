@@ -242,7 +242,7 @@ class App:
 
         threading.Thread(target=go, name="sync", daemon=True).start()
 
-    HISS_DB = 0.0           # decoded audio above this clips on the iPod (a sharp hiss)
+    HISS_DB = -1.5          # decoded peaks above this make the iPod burst into noise (measured: bursts from about -1.3 dBFS)
 
     def _audit_loop(self):
         """Measure the loudest audio peak of every library video (once per file, in the background),

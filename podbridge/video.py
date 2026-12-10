@@ -105,11 +105,13 @@ def nano_ready(path: str | Path) -> bool:
 
 # Audio for the iPod. Two things cause a short, sharp hiss in one ear on loud music:
 #  - peaks above full scale after AAC: a computer plays them as float, the iPod hard-clips them,
-#    so the limiter holds peaks at about -4.4 dBFS (the encoder adds up to ~2 dB);
+#    so the limiter holds peaks at -6 dBFS (the encoder adds up to ~2 dB). Measured on a Bluetooth
+#    recording of an iPod: noise bursts appeared on every sudden loud hit whose peak in the file was
+#    above about -1.3 dBFS and on none below -2.4 dBFS, so file peaks must stay well under that;
 #  - the encoder's noise substitution (PNS), intensity stereo, M/S and TNS tools, which the iPod's
 #    decoder seems to mishandle on noisy passages (cymbals, distorted synths); they're switched
 #    off, which costs only a little efficiency.
-AUDIO_ARGS = ["-af", "aformat=channel_layouts=stereo,alimiter=limit=0.6:attack=3:release=40:level=disabled",
+AUDIO_ARGS = ["-af", "aformat=channel_layouts=stereo,alimiter=limit=0.5:attack=3:release=40:level=disabled",
               "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-aac_pns", "0", "-aac_is", "0", "-aac_tns", "0",
               "-aac_ms", "0", "-ac", "2", "-ar", "48000"]
 
