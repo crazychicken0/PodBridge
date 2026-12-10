@@ -846,6 +846,17 @@ def create(app_core: App) -> FastAPI:
         except RuntimeError as e:
             raise HTTPException(409, str(e))
 
+    @api.post("/api/videos/reconvert")
+    def videos_reconvert(body: PathsIn):
+        try:
+            return core.reconvert_videos(body.paths)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+
+    @api.get("/api/videos/reconvert")
+    def videos_reconvert_status():
+        return core.reconv
+
     @api.post("/api/review/cleanup")
     def review_cleanup(body: PlaylistIn | None = None):
         try:

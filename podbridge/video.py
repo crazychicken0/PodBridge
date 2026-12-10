@@ -164,6 +164,26 @@ def convert(src: str | Path, dst: str | Path, *, progress=None, cancel=None) -> 
     return dst
 
 
+def reconvert_in_place(path: str | Path, *, progress=None, cancel=None) -> Path:
+    """Re-encode a library .m4v with the current settings (audio limiter ...), keeping its tags
+    and cover, and replace the file."""
+    import os
+
+    path = Path(path)
+    tags = read_tags(path)
+    cover = get_cover(path)
+    tmp = path.with_name(path.stem + ".reconv" + VIDEO_EXT)
+    try:
+        convert(path, tmp, progress=progress, cancel=cancel)
+        keep = {k: tags[k] for k in ("title", "kind", "artist", "year", "description", "show", "season", "episode",
+                                     "episode_id", "network", "genre", "source")}
+        write_tags(tmp, cover=cover, **keep)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return path
+
+
 def remux(src: str | Path, dst: str | Path) -> Path:
     """Already nano-compatible streams (e.g. a server-side transcode): just rewrite the
     container the way the iPod wants it (audio track 1, video track 2, moov first)."""
