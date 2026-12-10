@@ -39,6 +39,8 @@ DEFAULTS = {
     "jellyfin_api_key": "",       # Jellyfin Dashboard -> API Keys
     "jellyfin_user": "",          # whose library to browse (blank = first user)
     "jellyfin_server_transcode": True,  # let the server shrink movies before download
+    "jellyfin_mirror": False,     # copy every library song into jellyfin_mirror_dir, then tell Jellyfin to rescan
+    "jellyfin_mirror_dir": "",    # folder (or network share) a Jellyfin music library reads from
     "companion_promo_hidden": False,    # "Don't show this again" on the Companion app offer
     "companion_update_skipped": "",     # release tag the user chose to skip
     "app_update_skipped": "",           # PodBridge commit the user chose to skip
