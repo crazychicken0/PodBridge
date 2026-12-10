@@ -45,10 +45,15 @@ chaquopy {
             install 'ipodsync==0.1.10'
             install 'pygpod==0.2.3'
             install 'httpx'
+            install 'yt-dlp==2026.11.23'
+            install 'yt-dlp-ejs==0.8.0'
+            install 'ytmusicapi'
+            install 'certifi'
         }
     }
 }
 
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9'
 }

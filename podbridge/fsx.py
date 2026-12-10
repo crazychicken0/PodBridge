@@ -11,6 +11,7 @@ from pathlib import Path
 
 _materialize = None
 _disk_usage = None
+transcode = None      # Android: callable(src, dst, bitrate) -> None, replaces the ffmpeg command line
 
 
 def set_hooks(materialize=None, disk_usage=None) -> None:

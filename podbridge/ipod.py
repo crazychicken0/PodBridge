@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, metadata
+from . import config, fsx, metadata
 from .devices import CLASSIC_DB, NANO7, IPodInfo
 
 log = logging.getLogger("podbridge.ipod")
@@ -52,6 +52,8 @@ def backup_device_db(dev: IPodInfo) -> Path:
 
 def transcode_to_mp3(src: Path, dst: Path, bitrate: str | None = None) -> None:
     bitrate = bitrate or config.load().get("mp3_bitrate", "320k")
+    if fsx.transcode is not None:
+        return fsx.transcode(src, dst, bitrate)
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map", "0:a:0", "-vn",
            "-c:a", "libmp3lame", "-b:a", bitrate, "-ar", "44100", "-id3v2_version", "3", str(dst)]
     r = subprocess.run(cmd, capture_output=True, text=True, creationflags=_NO_WINDOW)

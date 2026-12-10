@@ -1,4 +1,4 @@
-"""Two-way sync between the local library and an iPod.
+﻿"""Two-way sync between the local library and an iPod.
 
 Rules (per device):
   * pull: every iPod track not linked to a library file and not matching one by
@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import companion, config, metadata
+from . import companion, config, fsx, metadata
 from .devices import NANO7, IPodInfo
 from .ipod import backup_device_db, open_backend
 from .library import Library
@@ -346,7 +346,7 @@ class SyncEngine:
             if to_push or vids_to_push or books_to_push:
                 need = sum(int(Path(t["path"]).stat().st_size) for t in to_push + vids_to_push + books_to_push
                            if Path(t["path"]).exists())
-                free = shutil.disk_usage(dev.drive).free
+                free = fsx.disk_usage(dev.drive).free
                 if need > free - 50 * 2**20:
                     result["errors"].append(f"Not enough space on the iPod: need {need/2**20:.0f} MB, "
                                             f"have {free/2**20:.0f} MB. Some songs were skipped.")
@@ -631,7 +631,7 @@ class SyncEngine:
             present = all((dev.root / d).exists() for d in app_dests)
             if inst and inst["added"] == a["added"] and present:
                 continue
-            if a.get("size", 0) > shutil.disk_usage(dev.drive).free - 50 * 2**20:
+            if a.get("size", 0) > fsx.disk_usage(dev.drive).free - 50 * 2**20:
                 raise RuntimeError(f"not enough space on the iPod for {a['name']}")
             self._p(phase="Installing apps", current=a["name"])
             dests = nanoapps.install(dev.root, a)
@@ -683,6 +683,7 @@ class SyncEngine:
         d.mkdir(parents=True, exist_ok=True)
         dest = unique_path(d / f"{safe_name(info['title'], 'Audiobook')}{src.suffix.lower()}")
         try:
+            fsx.materialize(src)
             shutil.copyfile(src, dest)
             metadata.write_tags(dest, {"title": b["title"], "album": info["title"], "artist": b["author"],
                                        "albumartist": b["author"], "year": b["year"]}, only_missing=True)
@@ -716,6 +717,7 @@ class SyncEngine:
         dest = video.unique_path(dest_dir / f"{name}{video.VIDEO_EXT}")
         tmp = dest.with_name(dest.stem + ".part" + ext)
         try:
+            fsx.materialize(src)
             shutil.copyfile(src, tmp)
             try:
                 cur = video.read_tags(tmp)
@@ -762,6 +764,7 @@ class SyncEngine:
             dest = dest_dir / f"{name} ({n}){ext}"
             n += 1
         try:
+            fsx.materialize(src)
             shutil.copyfile(src, dest)
             # Fill in anything missing in the file's own tags from the iPod database.
             fields = {"title": t["title"], "artist": t["artist"], "album": t["album"],
