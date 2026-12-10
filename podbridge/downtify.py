@@ -74,7 +74,7 @@ class Downtify:
                 return
             if not self.installed():
                 self.status = "not installed"
-                self.error = "Downtify isn't installed. Run setup.ps1 in the PodBridge folder."
+                self.error = "Downtify isn't installed. Run setup.bat (setup.sh on Linux) in the PodBridge folder."
                 return
             if self.proc and self.proc.poll() is None:
                 # ours, but not answering (e.g. it lost the port): replace it
