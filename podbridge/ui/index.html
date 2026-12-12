@@ -798,7 +798,7 @@ function askLibrary(ipod) {
     const v = document.querySelector("input[name=libPick]:checked").value;
     const body = v === "new" ? { name: $("#libDlgNewName").value } : { id: +v };
     try {
-      await api(`/api/ipod-library/${ipod.drive[0]}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      await api(`/api/ipod-library/${encodeURIComponent(ipod.id)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       dlg.close(); refreshStatus();
     } catch (err) { const w = $("#libDlgWarn"); w.textContent = err.message; w.hidden = false; }
   };
@@ -832,12 +832,12 @@ async function refreshStatus() {
         <div class="small muted">${gb(i.free_bytes)} free of ${gb(i.total_bytes)}</div>
         ${i.kind === "nano7" && !i.guid_ok ? `<div class="err">FireWire GUID not found — set it in Settings.</div>` : ""}
         <div class="row" style="margin-top:8px">
-          <button class="primary" data-sync="${i.drive[0]}" ${s.sync.running || i.needs_library || i.supported === false ? "disabled" : ""}>Sync now</button>
-          <button data-eject="${i.drive[0]}" ${s.sync.running ? "disabled" : ""}>Eject</button>
-          <button data-ejectafter="${i.drive[0]}" class="${ea[i.drive[0]] || ea[i.drive] ? "primary" : ""}"
-            title="Syncs, waits for any download to finish, then ejects the iPod">${ea[i.drive[0]] || ea[i.drive] ? "Eject after sync: on" : "Eject after sync finishes"}</button>
+          <button class="primary" data-sync="${i.id}" ${s.sync.running || i.needs_library || i.supported === false ? "disabled" : ""}>Sync now</button>
+          <button data-eject="${i.id}" ${s.sync.running ? "disabled" : ""}>Eject</button>
+          <button data-ejectafter="${i.id}" class="${ea[i.drive] ? "primary" : ""}"
+            title="Syncs, waits for any download to finish, then ejects the iPod">${ea[i.drive] ? "Eject after sync: on" : "Eject after sync finishes"}</button>
         </div>
-        ${ea[i.drive[0]] || ea[i.drive] ? `<div class="small muted" style="margin-top:4px">${esc(ea[i.drive[0]] || ea[i.drive])}</div>` : ""}
+        ${ea[i.drive] ? `<div class="small muted" style="margin-top:4px">${esc(ea[i.drive])}</div>` : ""}
       </div>
     </div>`).join("");
   // Sync progress
@@ -1814,9 +1814,9 @@ document.addEventListener("click", async e => {
   if (b) {
     b.disabled = true;
     try {
-      if (b.dataset.ejectafter) await api(`/api/eject-after/${b.dataset.ejectafter}?on=${b.classList.contains("primary") ? "false" : "true"}`, { method: "POST" });
-      else if (b.dataset.sync) await api(`/api/sync/${b.dataset.sync}`, { method: "POST" });
-      else await api(`/api/eject/${b.dataset.eject}`, { method: "POST" });
+      if (b.dataset.ejectafter) await api(`/api/eject-after/${encodeURIComponent(b.dataset.ejectafter)}?on=${b.classList.contains("primary") ? "false" : "true"}`, { method: "POST" });
+      else if (b.dataset.sync) await api(`/api/sync/${encodeURIComponent(b.dataset.sync)}`, { method: "POST" });
+      else await api(`/api/eject/${encodeURIComponent(b.dataset.eject)}`, { method: "POST" });
     } catch (err) { alert(err.message); }
     refreshStatus();
     return;

@@ -89,7 +89,7 @@ def _from_shuffle(engine, dev: IPodInfo, result: dict) -> None:
     strays = []
     if music.is_dir():
         for f in sorted(music.rglob("*")):
-            if f.is_file() and f.suffix.lower() in NATIVE and f.stat().st_size > 0:
+            if f.is_file() and not f.name.startswith(".") and f.suffix.lower() in NATIVE and f.stat().st_size > 0:
                 rel = os.path.normcase(str(f.relative_to(root)))
                 if rel not in mine:
                     strays.append(f)

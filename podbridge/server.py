@@ -1066,14 +1066,21 @@ def create(app_core: App) -> FastAPI:
     @api.post("/api/open-library")
     def open_library():
         import os
-        os.startfile(core.library.root)  # noqa: S606 - opens Explorer
+        import subprocess
+        import sys
+        if os.name == "nt":
+            os.startfile(core.library.root)  # noqa: S606 - opens Explorer
+        else:
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(core.library.root)])
         return {"ok": True}
 
     def _drive(drive: str) -> str:
-        d = drive[0].upper() + ":\\"
-        if d not in core.ipods:
-            raise HTTPException(404, "iPod not connected")
-        return d
+        """The connected iPod an id from the page (drive letter / volume name) stands for."""
+        from .devices import drive_id
+        for d in list(core.ipods):
+            if drive_id(d).lower() == drive.lower() or d == drive:
+                return d
+        raise HTTPException(404, "iPod not connected")
 
     def _in_library(p: Path) -> bool:
         try:

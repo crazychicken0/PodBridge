@@ -26,7 +26,16 @@ def recycle(path) -> bool:
     path = os.path.abspath(str(path))
     if not os.path.exists(path):
         return True
+    if os.name != "nt":                      # macOS / Linux: the Trash, via send2trash
+        try:
+            from send2trash import send2trash
+            send2trash(path)
+            return True
+        except Exception:
+            log.debug("send2trash failed for %s", path, exc_info=True)
     try:
+        if os.name != "nt":
+            raise OSError("not Windows")
         class OP(ctypes.Structure):
             _fields_ = [("hwnd", wintypes.HWND), ("func", wintypes.UINT), ("src", wintypes.LPCWSTR),
                         ("dst", wintypes.LPCWSTR), ("flags", ctypes.c_ushort), ("aborted", wintypes.BOOL),
