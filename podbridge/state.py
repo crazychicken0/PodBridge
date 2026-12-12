@@ -168,6 +168,25 @@ class State:
     def rename_library(self, lib_id: int, name: str):
         self.x("UPDATE libraries SET name=? WHERE id=?", (name, lib_id))
 
+    def delete_library(self, lib_id: int) -> None:
+        """Forget a library: its playlists and index rows go, iPods that used it are asked again.
+        The music files in its folder are not touched."""
+        folder = str(config.library_dir_of(lib_id)).rstrip("\\/").lower() + os.sep
+        with self._lock:
+            self.db.execute("DELETE FROM playlist_items WHERE playlist_id IN "
+                            "(SELECT id FROM playlists WHERE library_id=?)", (lib_id,))
+            self.db.execute("DELETE FROM playlists WHERE library_id=?", (lib_id,))
+            for tbl in ("tracks", "videos", "audiobooks"):
+                self.db.execute(f"DELETE FROM {tbl} WHERE lower(path) LIKE ? ESCAPE '!'",
+                                (folder.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%",))
+            devs = [r["device"] for r in self.db.execute("SELECT device FROM devices WHERE library_id=?", (lib_id,))]
+            for d in devs:       # their copies were made from this library: start fresh when they pick another
+                for tbl in ("links", "playlist_links", "ipod_exclusions"):
+                    self.db.execute(f"DELETE FROM {tbl} WHERE device=?", (d,))
+            self.db.execute("UPDATE devices SET library_id=NULL WHERE library_id=?", (lib_id,))
+            self.db.execute("DELETE FROM libraries WHERE id=?", (lib_id,))
+            self.db.commit()
+
     def device_library(self, device: str) -> int | None:
         """The library an iPod uses; None until the user has chosen one."""
         r = self.q("SELECT library_id FROM devices WHERE device=?", (device,))

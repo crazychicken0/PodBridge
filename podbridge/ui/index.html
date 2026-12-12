@@ -321,6 +321,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
   <span class="sp"></span>
   <select id="libSel" title="The library you are looking at (each iPod uses one)" hidden></select>
   <button id="libNew" title="Make a new, empty library" hidden>New library</button>
+  <button id="libDel" title="Remove the library you are looking at from PodBridge (its music files stay on disk)" hidden>Delete library</button>
   <span id="dtPill" class="pill">Downtify…</span>
   <button id="discordBtn" title="Join the PodBridge Discord server">Discord</button>
   <button id="issueBtn"title="Open the GitHub issues page in your browser">Report an issue</button>
@@ -751,7 +752,7 @@ let libraries = [], activeLib = null, askedLib = new Set();
 // The library switcher in the header, and the question for a newly plugged-in iPod.
 function syncLibraryPicker(s) {
   const sel = $("#libSel"), multi = libraries.length > 1;
-  sel.hidden = !multi; $("#libNew").hidden = false;
+  sel.hidden = !multi; $("#libNew").hidden = false; $("#libDel").hidden = !multi || s.active_library === 1;
   const sig = JSON.stringify(libraries.map(l => [l.id, l.name])) + s.active_library;
   if (sel.dataset.sig !== sig) {
     sel.innerHTML = libraries.map(l => `<option value="${l.id}">${esc(l.name)}</option>`).join("");
@@ -1743,6 +1744,14 @@ async function openEdit(paths) {
 
 $("#libSel").addEventListener("change", async e => {
   try { await api("/api/libraries/active", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: +e.target.value }) }); }
+  catch (err) { alert(err.message); }
+  libVersion = -1; refreshStatus();
+});
+$("#libDel").addEventListener("click", async () => {
+  const l = libraries.find(x => x.id === activeLib);
+  if (!l || l.id === 1) return;
+  if (!confirm(`Delete the library “${l.name}”?\n\nIt is removed from PodBridge, along with its playlists. Its music files stay in:\n${l.dir}\n\niPods that used it will ask for a library again.`)) return;
+  try { await api(`/api/libraries/${l.id}`, { method: "DELETE" }); }
   catch (err) { alert(err.message); }
   libVersion = -1; refreshStatus();
 });

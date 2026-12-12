@@ -143,6 +143,29 @@ class App:
         self._wake.set()
         return lib_id
 
+    def delete_library(self, lib_id: int) -> None:
+        """Remove a library from PodBridge (its music files stay on disk). Not the first one, and not
+        one an iPod that is plugged in right now uses."""
+        if lib_id == 1:
+            raise ValueError("The main library can't be deleted.")
+        row = next((l for l in self.state.libraries() if l["id"] == lib_id), None)
+        if not row:
+            raise ValueError("That library doesn't exist.")
+        for info in self.ipods.values():
+            if self.state.device_library(info.serial) == lib_id:
+                raise ValueError(f"{info.name} is plugged in and uses this library. "
+                                 "Change its library first (or eject it).")
+        if self.sync.progress["running"]:
+            raise ValueError("Wait for the sync to finish.")
+        if lib_id == config.current_library_id():
+            config.save({"active_library": 1})
+            threading.Thread(target=self.downtify.restart, name="downtify-restart", daemon=True).start()
+        self.state.delete_library(lib_id)
+        self.libs.pop(lib_id, None)
+        self._seen.pop(lib_id, None)
+        log.info("deleted library “%s” (its files are still in %s)", row["name"], row["dir"])
+        self._wake.set()
+
     def set_active_library(self, lib_id: int) -> None:
         """Show (and download into) another library. Downtify has to start again to save into its folder."""
         if not any(l["id"] == lib_id for l in self.state.libraries()):

@@ -996,6 +996,14 @@ def create(app_core: App) -> FastAPI:
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    @api.delete("/api/libraries/{lib_id}")
+    def library_delete(lib_id: int):
+        try:
+            core.delete_library(lib_id)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
     @api.post("/api/libraries/active")
     def library_activate(body: LibraryIn):
         try:

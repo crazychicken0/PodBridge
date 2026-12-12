@@ -66,20 +66,103 @@ def read_itunessd(p: Path) -> list[str]:
     return out
 
 
+def _from_shuffle(engine, dev: IPodInfo, result: dict) -> None:
+    """Two-way part: (1) a song PodBridge put on the shuffle that was deleted from it (in Explorer)
+    is taken off its list for good; (2) songs on the shuffle that PodBridge didn't put there
+    (put there by iTunes or by hand) are copied into the library, in 'From iPod'."""
+    from . import metadata
+    st, lib = engine.state, engine.library
+    root = Path(dev.drive)
+    music = dev.control / "Music"
+
+    links = st.links(dev.serial)
+    gone = [] if not music.is_dir() else [l for l in links if not (root / l["ipod_id"].lstrip("/\\")).exists()]
+    if gone:
+        st.exclude(dev.serial, [l["path"] for l in gone])
+        st.unlink_ipod_ids(dev.serial, [l["ipod_id"] for l in gone])
+        result["removed_on_ipod"] = len(gone)
+        log.info("%s: %d song(s) were deleted from the shuffle; they won't be put back", dev.name, len(gone))
+        links = [l for l in links if l not in gone]
+
+    mine = {os.path.normcase(l["ipod_id"].lstrip("/\\").replace("/", os.sep)) for l in links}
+    have = {t["key"] for t in lib.tracks()}
+    strays = []
+    if music.is_dir():
+        for f in sorted(music.rglob("*")):
+            if f.is_file() and f.suffix.lower() in NATIVE and f.stat().st_size > 0:
+                rel = os.path.normcase(str(f.relative_to(root)))
+                if rel not in mine:
+                    strays.append(f)
+    if not strays:
+        return
+    engine._p(phase="Copying songs from the shuffle", done=0, total=len(strays))
+    pulled = 0
+    for i, f in enumerate(strays):
+        engine._p(done=i, current=f.name)
+        try:
+            info = metadata.read_info(f)
+            if not info.get("title"):
+                info["title"] = f.stem
+            key = metadata.match_key(info.get("artist", ""), info["title"])
+            ipod_path = "/" + str(f.relative_to(root)).replace(os.sep, "/")
+            if key in have:                       # the library already has this song
+                continue
+            from .sync import _safe
+            artist = info.get("albumartist") or info.get("artist") or "Unknown Artist"
+            album = info.get("album") or "Unknown Album"
+            d = config.from_ipod_dir() / _safe(artist, "Unknown Artist") / _safe(album, "Unknown Album")
+            d.mkdir(parents=True, exist_ok=True)
+            name = _safe(info["title"], f.stem)
+            dest = d / f"{name}{f.suffix.lower()}"
+            n = 2
+            while dest.exists():
+                dest = d / f"{name} ({n}){f.suffix.lower()}"
+                n += 1
+            shutil.copyfile(f, dest)
+            t0 = os.path.getmtime(dest) - 60
+            os.utime(dest, (t0, t0))
+            dest = dest.resolve()
+            st.link(dev.serial, ipod_path, str(dest), key, engine._sig(dest))   # already on the shuffle
+            have.add(key)
+            pulled += 1
+            log.info("pulled %s from the shuffle", dest.name)
+        except Exception as e:
+            log.exception("could not copy %s", f)
+            result["errors"].append(f"{f.name}: {e}")
+    result["pulled"] = pulled
+
+
 def sync(engine, dev: IPodInfo) -> dict:
     """Mirror the library onto the shuffle. `engine` is the SyncEngine (for state, library, progress)."""
     st, lib, p = engine.state, engine.library, engine._p
     result = {"device": dev.name, "pushed": 0, "pulled": 0, "linked": 0, "removed": 0, "skipped": 0,
               "errors": []}
+
     root = Path(dev.drive)
     music = dev.control / "Music"
     sd = dev.control / "iTunes" / "iTunesSD"
     cfg = config.load()
 
+    # ---- the other direction: what changed on the shuffle itself
+    p(phase="Reading shuffle")
+    try:
+        _from_shuffle(engine, dev, result)
+    except Exception as e:
+        log.exception("reading the shuffle failed")
+        result["errors"].append(f"reading the shuffle: {e}")
+
     p(phase="Scanning library")
     lib.scan()
     tracks = lib.tracks()
     excluded = {os.path.normcase(os.path.normpath(e["path"])) for e in st.exclusions(dev.serial)}
+    # Links name a library file by path, but the same file can be spelled differently (case, short
+    # names): match by normalised path, then by the song's key, and fix the link to the scanned path.
+    by_pk = {os.path.normcase(os.path.normpath(t["path"])): t for t in tracks}
+    by_key = {t["key"]: t for t in tracks}
+    for l in st.links(dev.serial):
+        if os.path.normcase(os.path.normpath(l["path"])) not in by_pk and l["key"] in by_key:
+            t = by_key[l["key"]]
+            st.link(dev.serial, l["ipod_id"], t["path"], l["key"], l.get("sig") or "")
     links = {l["path"]: l for l in st.links(dev.serial)}            # library path -> link (ipod_id = path on iPod)
     p(phase="Planning")
 
