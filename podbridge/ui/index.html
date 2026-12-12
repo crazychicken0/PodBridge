@@ -416,6 +416,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
       <button id="selEdit">Edit metadata</button>
       <button id="selRm">Remove from iPod</button>
       <button id="selBack" hidden>Put back on iPod</button>
+      <button id="selCopy" title="Copy the ticked songs into another library">Copy to library…</button>
       <button id="selDel" class="danger">Delete</button>
       <span style="flex:1"></span>
       <button id="selClear">Clear selection</button>
@@ -535,6 +536,19 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <div id="revBody"></div>
   </div>
 </dialog>
+<dialog id="copyDlg">
+  <div style="padding:18px;max-width:420px">
+    <h3 style="margin:0 0 8px">Copy to another library</h3>
+    <div id="copyWhat" class="small muted" style="margin-bottom:10px"></div>
+    <select id="copyTarget" style="width:100%"></select>
+    <div id="copyMsg" class="small" style="margin-top:8px" hidden></div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end;gap:8px">
+      <button id="copyCancel">Close</button>
+      <button id="copyOk" class="primary">Copy</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="libDlg">
   <div style="padding:18px;max-width:440px">
     <h3 style="margin:0 0 6px">iPod: <span id="libDlgName"></span></h3>
@@ -1359,6 +1373,7 @@ async function renderPlaylists() {
     <div class="plhead">
       <h3 title="${esc(p.name)}">${esc(p.name)}</h3>
       <span class="small muted">${p.items.length} item${p.items.length === 1 ? "" : "s"} · ${dur(p.duration_ms)}</span>
+      <button id="plCopy" title="Copy this playlist and its songs into another library">Copy to library…</button>
       <button id="plRename">Rename</button>
       <button id="plDelete" class="danger">Delete</button>
     </div>
@@ -1765,7 +1780,30 @@ $("#libNew").addEventListener("click", async () => {
   libVersion = -1; refreshStatus();
 });
 
+// Copy songs, or a playlist with its songs, into another library.
+function copyToLibrary(what, body) {
+  const others = libraries.filter(l => l.id !== activeLib);
+  if (!others.length) { alert("There is no other library. Make one with “New library” first."); return; }
+  const dlg = $("#copyDlg"), msg = $("#copyMsg");
+  $("#copyWhat").textContent = what;
+  $("#copyTarget").innerHTML = others.map(l => `<option value="${l.id}">${esc(l.name)}</option>`).join("");
+  msg.hidden = true; $("#copyOk").disabled = false;
+  $("#copyCancel").onclick = () => dlg.close();
+  $("#copyOk").onclick = async () => {
+    $("#copyOk").disabled = true;
+    try {
+      const r = await api("/api/libraries/copy", { method: "POST", body: JSON.stringify({ ...body, target: +$("#copyTarget").value }) });
+      msg.className = "small"; msg.textContent = `Copied ${r.copied} file${r.copied === 1 ? "" : "s"}` + (r.playlist ? ` and the playlist “${r.playlist}”` : "") +
+        (r.skipped ? ` (${r.skipped} couldn't be copied)` : "") + ".";
+    } catch (err) { msg.className = "small err"; msg.textContent = err.message; }
+    msg.hidden = false; $("#copyOk").disabled = false;
+  };
+  dlg.showModal();
+}
+
 document.addEventListener("click", async e => {
+  if (e.target.id === "selCopy") { copyToLibrary(`${selected.size} selected item${selected.size === 1 ? "" : "s"}`, { paths: [...selected] }); return; }
+  if (e.target.id === "plCopy") { copyToLibrary(`Playlist “${plData.name}” and its ${plData.items.length} songs`, { playlist: curPl }); return; }
   const cl = e.target.closest("button[data-chooselib]");
   if (cl) {
     const st = await api("/api/status"), ip = st.ipods.find(i => i.drive === cl.dataset.chooselib);

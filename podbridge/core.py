@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -41,6 +42,14 @@ def recycle(path) -> bool:
         return True
     except OSError as e:
         log.warning("couldn't delete %s: %s", path, e)
+        return False
+
+
+def _is_under(p: Path, root: Path) -> bool:
+    try:
+        p.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
         return False
 
 
@@ -142,6 +151,64 @@ class App:
         log.info("%s uses library %s", info.name, lib_id)
         self._wake.set()
         return lib_id
+
+    def copy_to_library(self, target_id: int, paths: list[str] | None = None,
+                        playlist_id: int | None = None) -> dict:
+        """Copy songs (or videos), or a whole playlist with its songs, into another library. Files go
+        to the same place relative to that library's folder (never overwriting); the originals stay."""
+        import os
+        rows = {l["id"]: Path(l["dir"]) for l in self.state.libraries()}
+        if target_id not in rows:
+            raise ValueError("That library doesn't exist.")
+        pl = None
+        if playlist_id is not None:
+            pl = self.state.playlist(playlist_id)
+            if not pl:
+                raise ValueError("That playlist doesn't exist.")
+            paths = pl["items"]
+        target = rows[target_id]
+        done, skipped, mapping = 0, 0, {}
+        for src in paths or []:
+            sp = Path(src)
+            home = next((r for r in rows.values() if _is_under(sp, r)), None)
+            if home is None or not sp.is_file():
+                skipped += 1
+                continue
+            if home.resolve() == target.resolve():
+                mapping[src] = src                          # already in that library
+                continue
+            dest = target / sp.resolve().relative_to(home.resolve())
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if not dest.exists():
+                    shutil.copy2(sp, dest)
+                    lrc = sp.with_suffix(".lrc")
+                    if lrc.is_file() and not dest.with_suffix(".lrc").exists():
+                        shutil.copy2(lrc, dest.with_suffix(".lrc"))
+                    done += 1
+                mapping[src] = str(dest)
+            except OSError as e:
+                log.warning("copy %s failed: %s", sp, e)
+                skipped += 1
+        lib = self.lib(target_id)
+        lib.scan()
+        lib.scan_videos()
+        out = {"copied": done, "skipped": skipped}
+        if pl:
+            with config.use_library(target_id):
+                have = {p["name"].casefold() for p in self.state.playlists()}
+                name = pl["name"]
+                while name.casefold() in have:
+                    name += " (copy)"
+                real = {os.path.normcase(os.path.normpath(t["path"])): t["path"]
+                        for t in self.state.all_tracks() + self.state.all_videos()}
+                items = [real.get(os.path.normcase(os.path.normpath(mapping[i])), mapping[i])
+                         for i in pl["items"] if i in mapping]
+                self.state.create_playlist(name, items)
+            out["playlist"] = name
+        lib.version += 1
+        log.info("copied %d file(s)%s to library %s", done, f" and playlist “{pl['name']}”" if pl else "", target_id)
+        return out
 
     def delete_library(self, lib_id: int) -> None:
         """Remove a library from PodBridge (its music files stay on disk). Not the first one, and not

@@ -573,6 +573,10 @@ class SyncEngine:
                 self.state.update_playlist(lp_id, name=ip["name"], items=items)
             self.library.version += 1
             stats["from_ipod"] += 1
+            if hasattr(backend, "_device_playlists") and int(ip["id"]) in backend._device_playlists():
+                touch()      # made on the iPod: write it into the database too, then the iPod's own copy goes
+                backend.set_playlist_items(ip["id"], ip["items"])
+                backend.rename_playlist(ip["id"], ip["name"])
             snap.append((lp_id, ip["id"]))
             log.info("playlist '%s' <- iPod (%d songs)", ip["name"], len(items))
 

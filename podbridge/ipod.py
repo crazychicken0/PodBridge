@@ -641,15 +641,44 @@ class Nano7Backend:
             w.append("smart_criteria IS NULL")
         return " AND ".join(w)
 
+    def _device_playlists(self) -> dict[int, tuple[Path, dict]]:
+        """Playlists edited on the iPod itself. The nano keeps those as iTunes/Playlist_<pid>.plist
+        (name + song ids) next to the database, until a computer syncs them in."""
+        import plistlib
+        out = {}
+        for f in (self.dev.control / "iTunes").glob("Playlist_*.plist"):
+            try:
+                d = plistlib.loads(f.read_bytes())
+                out[int(d["playlistPersistentID"])] = (f, d)
+            except Exception:
+                log.warning("couldn't read %s", f.name)
+        return out
+
+    def _drop_device_playlist(self, pl_id) -> None:
+        """A change made from the computer replaces the iPod's own edit of that playlist."""
+        try:
+            f = self._device_playlists().get(int(pl_id))
+            if f:
+                f[0].unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+
     def list_playlists(self) -> list[dict]:
         """Ordinary user playlists (not the master, smart, Genius or built-in lists)."""
         db = self.lib.cx["Library.itdb"]
+        edited = self._device_playlists()
+        have = {r[0] for r in db.execute("SELECT pid FROM item")}
         out = []
         for c in db.execute(f"SELECT pid, name FROM container WHERE {self._user_playlist_where()}").fetchall():
             items = [str(r[0]) for r in db.execute(
                 "SELECT item_pid FROM item_to_container WHERE container_pid=? ORDER BY physical_order",
                 (c[0],))]
-            out.append({"id": str(c[0]), "name": c[1] or "", "items": items})
+            name = c[1] or ""
+            if c[0] in edited:                       # what the iPod itself shows is what you edited there
+                d = edited[c[0]][1]
+                items = [str(i) for i in d.get("trackPersistentIDs", []) if i in have]
+                name = d.get("name") or name
+            out.append({"id": str(c[0]), "name": name, "items": items})
         return out
 
     def create_playlist(self, name: str, item_ids: list[str]) -> str:
@@ -691,6 +720,7 @@ class Nano7Backend:
         db = self.lib.cx["Library.itdb"]
         have = {r[0] for r in db.execute("SELECT pid FROM item")}
         ids = [int(i) for i in item_ids if int(i) in have]
+        self._drop_device_playlist(pl_id)
         db.execute("DELETE FROM item_to_container WHERE container_pid=?", (int(pl_id),))
         db.executemany("INSERT INTO item_to_container (item_pid, container_pid, physical_order) VALUES (?,?,?)",
                        [(iid, int(pl_id), n) for n, iid in enumerate(ids)])
@@ -699,11 +729,13 @@ class Nano7Backend:
         self.dirty = True
 
     def rename_playlist(self, pl_id: str, name: str) -> None:
+        self._drop_device_playlist(pl_id)
         self.lib.cx["Library.itdb"].execute("UPDATE container SET name=?, date_modified=? WHERE pid=?",
                                             (name, _mac_now(), int(pl_id)))
         self.dirty = True
 
     def delete_playlist(self, pl_id: str) -> None:
+        self._drop_device_playlist(pl_id)
         self.lib.delete_playlist(int(pl_id))
         self.dirty = True
 

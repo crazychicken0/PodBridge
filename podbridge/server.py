@@ -20,6 +20,12 @@ log = logging.getLogger("podbridge.server")
 UI_DIR = Path(__file__).parent / "ui"
 
 
+class CopyIn(BaseModel):
+    target: int
+    paths: list[str] = []
+    playlist: int | None = None
+
+
 class LibraryIn(BaseModel):
     name: str = ""
     id: int | None = None
@@ -993,6 +999,13 @@ def create(app_core: App) -> FastAPI:
     def library_create(body: LibraryIn):
         try:
             return {"id": core.create_library(body.name)}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @api.post("/api/libraries/copy")
+    def library_copy(body: CopyIn):
+        try:
+            return core.copy_to_library(body.target, body.paths, body.playlist)
         except ValueError as e:
             raise HTTPException(400, str(e))
 
