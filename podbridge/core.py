@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -11,7 +12,7 @@ from . import config, devices
 from .downtify import Downtify
 from .library import Library
 from .state import State
-from .sync import SyncEngine
+from .sync import SUPPORTED, SyncEngine
 
 log = logging.getLogger("podbridge.core")
 
@@ -25,7 +26,16 @@ def recycle(path) -> bool:
     path = os.path.abspath(str(path))
     if not os.path.exists(path):
         return True
+    if os.name != "nt":                      # macOS / Linux: the Trash, via send2trash
+        try:
+            from send2trash import send2trash
+            send2trash(path)
+            return True
+        except Exception:
+            log.debug("send2trash failed for %s", path, exc_info=True)
     try:
+        if os.name != "nt":
+            raise OSError("not Windows")
         class OP(ctypes.Structure):
             _fields_ = [("hwnd", wintypes.HWND), ("func", wintypes.UINT), ("src", wintypes.LPCWSTR),
                         ("dst", wintypes.LPCWSTR), ("flags", ctypes.c_ushort), ("aborted", wintypes.BOOL),
@@ -41,6 +51,14 @@ def recycle(path) -> bool:
         return True
     except OSError as e:
         log.warning("couldn't delete %s: %s", path, e)
+        return False
+
+
+def _is_under(p: Path, root: Path) -> bool:
+    try:
+        p.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
         return False
 
 
@@ -71,8 +89,8 @@ class App:
         self.events = collections.deque(maxlen=300)
         logging.getLogger("podbridge").addHandler(_RingHandler(self.events))
         self.state = State()
-        self.library = Library(self.state)
-        self.sync = SyncEngine(self.state, self.library)
+        self.libs: dict[int, Library] = {}
+        self.sync = SyncEngine(self.state, self.lib(config.current_library_id()), resolve=self.lib)
         self.downtify = Downtify()
         from .videojobs import VideoJobs
 
@@ -91,10 +109,148 @@ class App:
         self.reconv = {"running": False, "done": 0, "total": 0, "current": "", "errors": []}
         self.review = {"running": False, "done": 0, "total": 0, "current": "", "stop": False, "checked": 0,
                        "items": [], "next_id": 0, "applied": 0, "kept": 0}
-        self._seen_version, self._seen_at = -1, 0.0
+        self._seen: dict[int, list] = {}              # library id -> [version last seen, when]
         self.jfm = {"running": False, "done": 0, "total": 0, "current": "", "copied": 0, "removed": 0,
                     "errors": [], "message": "", "finished_at": 0.0, "stop": False}
         self._jfm_version = None      # library version last mirrored
+
+    # ------------------------------------------------------------------ libraries
+    def lib(self, lib_id: int) -> Library:
+        if lib_id not in self.libs:
+            self.libs[lib_id] = Library(self.state, lib_id)
+        return self.libs[lib_id]
+
+    @property
+    def library(self) -> Library:
+        """The library the window shows and downloads go into."""
+        return self.lib(config.current_library_id())
+
+    def create_library(self, name: str) -> int:
+        """A new, empty library in a folder next to the main one ("<main folder> - <name>")."""
+        import re
+        name = " ".join(name.split())
+        if not name:
+            raise ValueError("Give the library a name.")
+        if any(l["name"].lower() == name.lower() for l in self.state.libraries()):
+            raise ValueError(f"There is already a library called “{name}”.")
+        main = config.library_dir_of(1)
+        safe = re.sub(r'[<>:"/\\|?*]+', "", name).strip(" .") or "Library"
+        folder = main.parent / f"{main.name} - {safe}"
+        n = 2
+        while folder.exists() and any(folder.iterdir()):
+            folder = main.parent / f"{main.name} - {safe} {n}"
+            n += 1
+        folder.mkdir(parents=True, exist_ok=True)
+        lib_id = self.state.add_library(name, str(folder))
+        log.info("created library “%s” in %s", name, folder)
+        return lib_id
+
+    def assign_library(self, drive: str, lib_id: int | None = None, new_name: str = "") -> int:
+        """Choose the library an iPod uses: an existing one, or a new one with this name."""
+        info = self.ipods.get(drive)
+        if not info:
+            raise KeyError(drive)
+        if lib_id is None:
+            lib_id = self.create_library(new_name)
+        elif not any(l["id"] == lib_id for l in self.state.libraries()):
+            raise ValueError("That library doesn't exist.")
+        self.state.set_device_library(info.serial, lib_id)
+        self._synced_drives.discard(drive)          # sync it now, with that library
+        self._lib_version_at_sync.pop(drive, None)
+        log.info("%s uses library %s", info.name, lib_id)
+        self._wake.set()
+        return lib_id
+
+    def copy_to_library(self, target_id: int, paths: list[str] | None = None,
+                        playlist_id: int | None = None) -> dict:
+        """Copy songs (or videos), or a whole playlist with its songs, into another library. Files go
+        to the same place relative to that library's folder (never overwriting); the originals stay."""
+        import os
+        rows = {l["id"]: Path(l["dir"]) for l in self.state.libraries()}
+        if target_id not in rows:
+            raise ValueError("That library doesn't exist.")
+        pl = None
+        if playlist_id is not None:
+            pl = self.state.playlist(playlist_id)
+            if not pl:
+                raise ValueError("That playlist doesn't exist.")
+            paths = pl["items"]
+        target = rows[target_id]
+        done, skipped, mapping = 0, 0, {}
+        for src in paths or []:
+            sp = Path(src)
+            home = next((r for r in rows.values() if _is_under(sp, r)), None)
+            if home is None or not sp.is_file():
+                skipped += 1
+                continue
+            if home.resolve() == target.resolve():
+                mapping[src] = src                          # already in that library
+                continue
+            dest = target / sp.resolve().relative_to(home.resolve())
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if not dest.exists():
+                    shutil.copy2(sp, dest)
+                    lrc = sp.with_suffix(".lrc")
+                    if lrc.is_file() and not dest.with_suffix(".lrc").exists():
+                        shutil.copy2(lrc, dest.with_suffix(".lrc"))
+                    done += 1
+                mapping[src] = str(dest)
+            except OSError as e:
+                log.warning("copy %s failed: %s", sp, e)
+                skipped += 1
+        lib = self.lib(target_id)
+        lib.scan()
+        lib.scan_videos()
+        out = {"copied": done, "skipped": skipped}
+        if pl:
+            with config.use_library(target_id):
+                have = {p["name"].casefold() for p in self.state.playlists()}
+                name = pl["name"]
+                while name.casefold() in have:
+                    name += " (copy)"
+                real = {os.path.normcase(os.path.normpath(t["path"])): t["path"]
+                        for t in self.state.all_tracks() + self.state.all_videos()}
+                items = [real.get(os.path.normcase(os.path.normpath(mapping[i])), mapping[i])
+                         for i in pl["items"] if i in mapping]
+                self.state.create_playlist(name, items)
+            out["playlist"] = name
+        lib.version += 1
+        log.info("copied %d file(s)%s to library %s", done, f" and playlist “{pl['name']}”" if pl else "", target_id)
+        return out
+
+    def delete_library(self, lib_id: int) -> None:
+        """Remove a library from PodBridge (its music files stay on disk). Not the first one, and not
+        one an iPod that is plugged in right now uses."""
+        if lib_id == 1:
+            raise ValueError("The main library can't be deleted.")
+        row = next((l for l in self.state.libraries() if l["id"] == lib_id), None)
+        if not row:
+            raise ValueError("That library doesn't exist.")
+        for info in self.ipods.values():
+            if self.state.device_library(info.serial) == lib_id:
+                raise ValueError(f"{info.name} is plugged in and uses this library. "
+                                 "Change its library first (or eject it).")
+        if self.sync.progress["running"]:
+            raise ValueError("Wait for the sync to finish.")
+        if lib_id == config.current_library_id():
+            config.save({"active_library": 1})
+            threading.Thread(target=self.downtify.restart, name="downtify-restart", daemon=True).start()
+        self.state.delete_library(lib_id)
+        self.libs.pop(lib_id, None)
+        self._seen.pop(lib_id, None)
+        log.info("deleted library “%s” (its files are still in %s)", row["name"], row["dir"])
+        self._wake.set()
+
+    def set_active_library(self, lib_id: int) -> None:
+        """Show (and download into) another library. Downtify has to start again to save into its folder."""
+        if not any(l["id"] == lib_id for l in self.state.libraries()):
+            raise ValueError("That library doesn't exist.")
+        if lib_id == config.current_library_id():
+            return
+        config.save({"active_library": lib_id})
+        threading.Thread(target=self.downtify.restart, name="downtify-restart", daemon=True).start()
+        self._wake.set()
 
     # ------------------------------------------------------------------ lifecycle
     def start(self):
@@ -124,27 +280,34 @@ class App:
                         self.ipods[d] = info
                         self.state.touch_device(info.serial, info.name, info.model)
                         log.info("iPod connected: %s (%s) on %s", info.name, info.model, d)
+                        if self.state.device_library(info.serial) is None:
+                            log.info("%s is new: waiting for you to choose its library", info.name)
                 cfg = config.load()
-                # wait until the library has been quiet for a few seconds (e.g. while you
-                # edit a playlist) so one sync carries all of it
-                if self.library.version != self._seen_version:
-                    self._seen_version, self._seen_at = self.library.version, time.time()
-                settled = time.time() - self._seen_at > 6
                 for d, info in list(self.ipods.items()):
+                    lib_id = self.state.device_library(info.serial)
+                    if lib_id is None or info.kind not in SUPPORTED:
+                        continue          # a new iPod waits for its library; others can't be synced yet
+                    lib = self.lib(lib_id)
+                    # wait until the library has been quiet for a few seconds (e.g. while you
+                    # edit a playlist) so one sync carries all of it
+                    seen = self._seen.setdefault(lib_id, [-1, 0.0])
+                    if lib.version != seen[0]:
+                        seen[0], seen[1] = lib.version, time.time()
+                    settled = time.time() - seen[1] > 6
                     if not cfg["auto_sync"] or self.sync.progress["running"]:
                         continue
                     first_time = d not in self._synced_drives
-                    lib_changed = settled and self._lib_version_at_sync.get(d, -1) != self.library.version
+                    lib_changed = settled and self._lib_version_at_sync.get(d, -1) != lib.version
                     if first_time or lib_changed:
                         self._synced_drives.add(d)
-                        self._lib_version_at_sync[d] = self.library.version
+                        self._lib_version_at_sync[d] = lib.version
                         try:
                             from . import tray
                             tray.notify("PodBridge", f"Syncing {info.name}…")
                         except Exception:
                             pass
                         self.run_sync(d)
-                self._eject_tick(cfg, settled)
+                self._eject_tick(cfg)
             except Exception:
                 log.exception("device loop error")
             self._wake.wait(2)
@@ -170,7 +333,7 @@ class App:
         else:
             self.eject_armed.pop(drive, None)
 
-    def _eject_tick(self, cfg: dict, settled: bool) -> None:
+    def _eject_tick(self, cfg: dict) -> None:
         """Eject an armed iPod once its sync has finished, never while a download is going on: songs
         that arrive meanwhile are synced first, then it ejects."""
         for d in list(self.eject_armed):
@@ -195,7 +358,10 @@ class App:
                 a["why"] = "Checking for new downloads…"
                 self.library.scan()
                 continue
-            changed = self._lib_version_at_sync.get(d, -1) != self.library.version
+            lib = self.lib(self.state.device_library(self.ipods[d].serial) or 1)
+            seen = self._seen.get(lib.lib_id, [-1, 0.0])
+            settled = time.time() - seen[1] > 6
+            changed = self._lib_version_at_sync.get(d, -1) != lib.version
             if not settled and changed:
                 a["why"] = "Waiting for the library to settle…"
                 continue
@@ -203,7 +369,7 @@ class App:
                 if changed and cfg["auto_sync"] and a["ran"]:
                     continue                          # the normal auto-sync starts it
                 self._synced_drives.add(d)
-                self._lib_version_at_sync[d] = self.library.version
+                self._lib_version_at_sync[d] = lib.version
                 a.update(ran=True, wait=time.time() + 3, why="Syncing…")
                 self.run_sync(d)
                 continue
@@ -220,9 +386,9 @@ class App:
         while not self._stop.is_set():
             try:
                 if not self.sync.progress["running"]:
-                    res = self.library.scan()
-                    if res["added"]:
-                        self._wake.set()
+                    for row in self.state.libraries():
+                        if self.lib(row["id"]).scan()["added"]:
+                            self._wake.set()
                 cfg = config.load()
                 if cfg.get("jellyfin_mirror") and cfg.get("jellyfin_mirror_dir") \
                         and self.library.version != self._jfm_version and not self.jfm["running"]:
@@ -296,8 +462,8 @@ class App:
             raise KeyError(drive)
 
         def go():
-            res =self.sync.sync(info)
-            self._lib_version_at_sync[drive] = self.library.version
+            res = self.sync.sync(info)
+            self._lib_version_at_sync[drive] = self.lib(self.state.device_library(info.serial) or 1).version
             try:
                 import shutil
                 u = shutil.disk_usage(drive)

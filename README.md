@@ -24,8 +24,12 @@ Or download the ZIP from GitHub, extract it and double-click **setup.bat**. It c
 missing: install it and run it again. Then double-click **PodBridge.vbs** to start. To run it hidden at Windows
 sign-in, so plugging in the iPod always syncs, run `install-startup.bat` once.
 
-On Linux run `./setup.sh` instead (same tools needed) and start with `~/PodBridge/venv/bin/python -m podbridge`.
-The iPod features are developed and tested on Windows only.
+**macOS / Linux** (tentative and barely tested: written without access to a Mac and not yet run on real
+hardware, so expect rough edges; please report problems): install the tools (macOS:
+`brew install uv git ffmpeg deno node`), run `./setup.sh`, then start with `./PodBridge.command` (double-click
+works in Finder; Ctrl-C quits). On a Mac, run `./install-startup-mac.sh` once to start it hidden at login.
+iPods are found under `/Volumes` (Linux: `/media`, `/run/media`, `/mnt`) and ejected with `diskutil`; deleted
+songs go to the Trash. There is no tray icon outside Windows. The iPod features are developed on Windows.
 
 ## What it does
 

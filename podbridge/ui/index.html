@@ -319,6 +319,9 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
 <header>
   <h1>PodBridge</h1>
   <span class="sp"></span>
+  <select id="libSel" title="The library you are looking at (each iPod uses one)" hidden></select>
+  <button id="libNew" title="Make a new, empty library" hidden>New library</button>
+  <button id="libDel" title="Remove the library you are looking at from PodBridge (its music files stay on disk)" hidden>Delete library</button>
   <span id="dtPill" class="pill">Downtify…</span>
   <button id="discordBtn" title="Join the PodBridge Discord server">Discord</button>
   <button id="issueBtn"title="Open the GitHub issues page in your browser">Report an issue</button>
@@ -413,6 +416,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
       <button id="selEdit">Edit metadata</button>
       <button id="selRm">Remove from iPod</button>
       <button id="selBack" hidden>Put back on iPod</button>
+      <button id="selCopy" title="Copy the ticked songs into another library">Copy to library…</button>
       <button id="selDel" class="danger">Delete</button>
       <span style="flex:1"></span>
       <button id="selClear">Clear selection</button>
@@ -532,6 +536,32 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <div id="revBody"></div>
   </div>
 </dialog>
+<dialog id="copyDlg">
+  <div style="padding:18px;max-width:420px">
+    <h3 style="margin:0 0 8px">Copy to another library</h3>
+    <div id="copyWhat" class="small muted" style="margin-bottom:10px"></div>
+    <select id="copyTarget" style="width:100%"></select>
+    <div id="copyMsg" class="small" style="margin-top:8px" hidden></div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end;gap:8px">
+      <button id="copyCancel">Close</button>
+      <button id="copyOk" class="primary">Copy</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="libDlg">
+  <div style="padding:18px;max-width:440px">
+    <h3 style="margin:0 0 6px">iPod: <span id="libDlgName"></span></h3>
+    <div class="small muted" style="margin-bottom:12px">Which library should this iPod use? An iPod only gets the songs, videos and playlists of its own library.</div>
+    <div id="libDlgOpts"></div>
+    <div id="libDlgWarn" class="small err" style="margin-top:8px" hidden></div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end;gap:8px">
+      <button id="libDlgLater">Not now</button>
+      <button id="libDlgOk" class="primary">Use this library</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="songDlg">
   <div style="padding:18px;max-width:440px">
     <h3 style="margin:0 0 10px">Is this the right song?</h3>
@@ -731,6 +761,50 @@ const api = async (path, opts = {}) => {
 
 const NANO_SVG = `<svg width="34" height="52" viewBox="0 0 34 52" aria-hidden="true"><rect x="1" y="1" width="32" height="50" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><rect x="5" y="5" width="24" height="36" rx="2" fill="currentColor" opacity=".15"/><circle cx="17" cy="46" r="2.2" fill="currentColor"/></svg>`;
 
+let libraries = [], activeLib = null, askedLib = new Set();
+
+// The library switcher in the header, and the question for a newly plugged-in iPod.
+function syncLibraryPicker(s) {
+  const sel = $("#libSel"), multi = libraries.length > 1;
+  sel.hidden = !multi; $("#libNew").hidden = false; $("#libDel").hidden = !multi || s.active_library === 1;
+  const sig = JSON.stringify(libraries.map(l => [l.id, l.name])) + s.active_library;
+  if (sel.dataset.sig !== sig) {
+    sel.innerHTML = libraries.map(l => `<option value="${l.id}">${esc(l.name)}</option>`).join("");
+    sel.value = s.active_library; sel.dataset.sig = sig;
+  }
+  if (activeLib !== null && activeLib !== s.active_library) libVersion = -1;   // switched: reload the lists
+  activeLib = s.active_library;
+  const dlg = $("#libDlg");
+  if (!dlg.open) {
+    const fresh = s.ipods.find(i => i.needs_library && !askedLib.has(i.drive));
+    if (fresh) { askedLib.add(fresh.drive); askLibrary(fresh); }
+  }
+}
+
+function askLibrary(ipod) {
+  const dlg = $("#libDlg");
+  $("#libDlgName").textContent = ipod.name;
+  const first = libraries.find(l => l.id === ipod.library_id) || libraries.find(l => l.id === activeLib) || libraries[0];
+  $("#libDlgOpts").innerHTML = libraries.map(l => `
+      <label class="row" style="gap:8px;margin:4px 0"><input type="radio" name="libPick" value="${l.id}" ${first && l.id === first.id ? "checked" : ""}>
+        <span>${ipod.library_id ? "Library" : "Same library"}: <b>${esc(l.name)}</b></span></label>`).join("") + `
+      <label class="row" style="gap:8px;margin:4px 0"><input type="radio" name="libPick" value="new" ${first ? "" : "checked"}>
+        <span>A new, empty library:</span>
+        <input id="libDlgNewName" type="text" placeholder="Name, e.g. ${esc(ipod.name)}" value="${esc(ipod.name)}" style="flex:1"></label>`;
+  $("#libDlgWarn").hidden = true;
+  $("#libDlgNewName").addEventListener("focus", () => { document.querySelector('input[name=libPick][value=new]').checked = true; });
+  $("#libDlgLater").onclick = () => dlg.close();
+  $("#libDlgOk").onclick = async () => {
+    const v = document.querySelector("input[name=libPick]:checked").value;
+    const body = v === "new" ? { name: $("#libDlgNewName").value } : { id: +v };
+    try {
+      await api(`/api/ipod-library/${encodeURIComponent(ipod.id)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      dlg.close(); refreshStatus();
+    } catch (err) { const w = $("#libDlgWarn"); w.textContent = err.message; w.hidden = false; }
+  };
+  dlg.showModal();
+}
+
 let libVersion = -1, library = [], sortK = "artist", sortDir = 1, coverBust = 0;
 
 async function refreshStatus() {
@@ -743,23 +817,27 @@ async function refreshStatus() {
   pill.title = dt.error || "";
   // iPods
   const box = $("#ipods"), ea = s.eject_after || {};   // (an older server has no eject_after)
+  libraries = s.libraries || [];
+  syncLibraryPicker(s);
   if (!s.ipods.length) box.innerHTML = `<div class="empty">Plug in your iPod. It syncs automatically.</div>`;
   else box.innerHTML = s.ipods.map(i => `
     <div class="ipod" style="margin-bottom:10px">
       ${NANO_SVG}
       <div style="flex:1;min-width:0">
         <div class="name">${esc(i.name)}</div>
-        <div class="small muted">${esc(i.model)} · ${esc(i.drive)}</div>
+        <div class="small muted">${esc(i.model)} · ${esc(i.drive)}${i.library_name && libraries.length > 1 ? ` · library “${esc(i.library_name)}”` : ""}</div>
+        ${i.needs_library || libraries.length > 1 ? `<div class="small" style="margin:4px 0"><button data-chooselib="${esc(i.drive)}">${i.needs_library ? "Choose its library…" : "Change library…"}</button></div>` : ""}
+        ${i.supported === false ? `<div class="small muted">This kind of iPod isn't supported yet: it keeps its own library but isn't synced.</div>` : ""}
         <div class="bar"><div style="width:${i.total_bytes ? (100 - i.free_bytes / i.total_bytes * 100).toFixed(1) : 0}%"></div></div>
         <div class="small muted">${gb(i.free_bytes)} free of ${gb(i.total_bytes)}</div>
         ${i.kind === "nano7" && !i.guid_ok ? `<div class="err">FireWire GUID not found — set it in Settings.</div>` : ""}
         <div class="row" style="margin-top:8px">
-          <button class="primary" data-sync="${i.drive[0]}" ${s.sync.running ? "disabled" : ""}>Sync now</button>
-          <button data-eject="${i.drive[0]}" ${s.sync.running ? "disabled" : ""}>Eject</button>
-          <button data-ejectafter="${i.drive[0]}" class="${ea[i.drive[0]] || ea[i.drive] ? "primary" : ""}"
-            title="Syncs, waits for any download to finish, then ejects the iPod">${ea[i.drive[0]] || ea[i.drive] ? "Eject after sync: on" : "Eject after sync finishes"}</button>
+          <button class="primary" data-sync="${i.id}" ${s.sync.running || i.needs_library || i.supported === false ? "disabled" : ""}>Sync now</button>
+          <button data-eject="${i.id}" ${s.sync.running ? "disabled" : ""}>Eject</button>
+          <button data-ejectafter="${i.id}" class="${ea[i.drive] ? "primary" : ""}"
+            title="Syncs, waits for any download to finish, then ejects the iPod">${ea[i.drive] ? "Eject after sync: on" : "Eject after sync finishes"}</button>
         </div>
-        ${ea[i.drive[0]] || ea[i.drive] ? `<div class="small muted" style="margin-top:4px">${esc(ea[i.drive[0]] || ea[i.drive])}</div>` : ""}
+        ${ea[i.drive] ? `<div class="small muted" style="margin-top:4px">${esc(ea[i.drive])}</div>` : ""}
       </div>
     </div>`).join("");
   // Sync progress
@@ -1295,6 +1373,7 @@ async function renderPlaylists() {
     <div class="plhead">
       <h3 title="${esc(p.name)}">${esc(p.name)}</h3>
       <span class="small muted">${p.items.length} item${p.items.length === 1 ? "" : "s"} · ${dur(p.duration_ms)}</span>
+      <button id="plCopy" title="Copy this playlist and its songs into another library">Copy to library…</button>
       <button id="plRename">Rename</button>
       <button id="plDelete" class="danger">Delete</button>
     </div>
@@ -1678,14 +1757,66 @@ async function openEdit(paths) {
   dlg.showModal();
 }
 
+$("#libSel").addEventListener("change", async e => {
+  try { await api("/api/libraries/active", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: +e.target.value }) }); }
+  catch (err) { alert(err.message); }
+  libVersion = -1; refreshStatus();
+});
+$("#libDel").addEventListener("click", async () => {
+  const l = libraries.find(x => x.id === activeLib);
+  if (!l || l.id === 1) return;
+  if (!confirm(`Delete the library “${l.name}”?\n\nIt is removed from PodBridge, along with its playlists. Its music files stay in:\n${l.dir}\n\niPods that used it will ask for a library again.`)) return;
+  try { await api(`/api/libraries/${l.id}`, { method: "DELETE" }); }
+  catch (err) { alert(err.message); }
+  libVersion = -1; refreshStatus();
+});
+$("#libNew").addEventListener("click", async () => {
+  const name = prompt("Name for the new library:");
+  if (!name) return;
+  try {
+    const r = await api("/api/libraries", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+    await api("/api/libraries/active", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: r.id }) });
+  } catch (err) { alert(err.message); }
+  libVersion = -1; refreshStatus();
+});
+
+// Copy songs, or a playlist with its songs, into another library.
+function copyToLibrary(what, body) {
+  const others = libraries.filter(l => l.id !== activeLib);
+  if (!others.length) { alert("There is no other library. Make one with “New library” first."); return; }
+  const dlg = $("#copyDlg"), msg = $("#copyMsg");
+  $("#copyWhat").textContent = what;
+  $("#copyTarget").innerHTML = others.map(l => `<option value="${l.id}">${esc(l.name)}</option>`).join("");
+  msg.hidden = true; $("#copyOk").disabled = false;
+  $("#copyCancel").onclick = () => dlg.close();
+  $("#copyOk").onclick = async () => {
+    $("#copyOk").disabled = true;
+    try {
+      const r = await api("/api/libraries/copy", { method: "POST", body: JSON.stringify({ ...body, target: +$("#copyTarget").value }) });
+      msg.className = "small"; msg.textContent = `Copied ${r.copied} file${r.copied === 1 ? "" : "s"}` + (r.playlist ? ` and the playlist “${r.playlist}”` : "") +
+        (r.skipped ? ` (${r.skipped} couldn't be copied)` : "") + ".";
+    } catch (err) { msg.className = "small err"; msg.textContent = err.message; }
+    msg.hidden = false; $("#copyOk").disabled = false;
+  };
+  dlg.showModal();
+}
+
 document.addEventListener("click", async e => {
+  if (e.target.id === "selCopy") { copyToLibrary(`${selected.size} selected item${selected.size === 1 ? "" : "s"}`, { paths: [...selected] }); return; }
+  if (e.target.id === "plCopy") { copyToLibrary(`Playlist “${plData.name}” and its ${plData.items.length} songs`, { playlist: curPl }); return; }
+  const cl = e.target.closest("button[data-chooselib]");
+  if (cl) {
+    const st = await api("/api/status"), ip = st.ipods.find(i => i.drive === cl.dataset.chooselib);
+    if (ip) { libraries = st.libraries || libraries; askLibrary(ip); }
+    return;
+  }
   const b = e.target.closest("button[data-sync],button[data-eject],button[data-ejectafter]");
   if (b) {
     b.disabled = true;
     try {
-      if (b.dataset.ejectafter) await api(`/api/eject-after/${b.dataset.ejectafter}?on=${b.classList.contains("primary") ? "false" : "true"}`, { method: "POST" });
-      else if (b.dataset.sync) await api(`/api/sync/${b.dataset.sync}`, { method: "POST" });
-      else await api(`/api/eject/${b.dataset.eject}`, { method: "POST" });
+      if (b.dataset.ejectafter) await api(`/api/eject-after/${encodeURIComponent(b.dataset.ejectafter)}?on=${b.classList.contains("primary") ? "false" : "true"}`, { method: "POST" });
+      else if (b.dataset.sync) await api(`/api/sync/${encodeURIComponent(b.dataset.sync)}`, { method: "POST" });
+      else await api(`/api/eject/${encodeURIComponent(b.dataset.eject)}`, { method: "POST" });
     } catch (err) { alert(err.message); }
     refreshStatus();
     return;

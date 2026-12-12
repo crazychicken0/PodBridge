@@ -58,7 +58,9 @@ class Downtify:
         return (self.home / "main.py").exists() and self._python().exists()
 
     def _python(self) -> Path:
-        return self.home / ".venv" / "Scripts" / "python.exe"
+        if os.name == "nt":
+            return self.home / ".venv" / "Scripts" / "python.exe"
+        return self.home / ".venv" / "bin" / "python"
 
     def healthy(self) -> bool:
         try:
@@ -74,7 +76,7 @@ class Downtify:
                 return
             if not self.installed():
                 self.status = "not installed"
-                self.error = "Downtify isn't installed. Run setup.bat (setup.sh on Linux) in the PodBridge folder."
+                self.error = "Downtify isn't installed. Run setup.bat (setup.sh on macOS / Linux) in the PodBridge folder."
                 return
             if self.proc and self.proc.poll() is None:
                 # ours, but not answering (e.g. it lost the port): replace it
@@ -285,6 +287,10 @@ def _kill_with_us(proc: subprocess.Popen) -> None:
     """Put the Downtify process in a Windows job object that is closed (killing it)
     when PodBridge exits for any reason, so no orphan server is left running."""
     global _job
+    if os.name != "nt":                       # no job objects: stop it when we exit normally
+        import atexit
+        atexit.register(lambda: proc.poll() is None and proc.terminate())
+        return
     try:
         import ctypes
         from ctypes import wintypes

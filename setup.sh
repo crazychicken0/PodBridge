@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PodBridge setup for Linux: Python env for the app + a local Downtify install.
+# PodBridge setup for macOS and Linux: Python env for the app + a local Downtify install.
 # Needs: uv (https://docs.astral.sh/uv/), git, ffmpeg and Deno on PATH, Node.js (optional, for Downtify's web UI).
 # Re-run any time to update Downtify.
 set -euo pipefail
@@ -10,7 +10,7 @@ venv="$home_/venv"
 tag="3.14.0"
 
 for tool in uv git ffmpeg; do
-    command -v "$tool" >/dev/null || { echo "ERROR: $tool is not installed or not on PATH" >&2; exit 1; }
+    command -v "$tool" >/dev/null || { echo "ERROR: $tool is not installed or not on PATH (macOS: brew install uv git ffmpeg deno node)" >&2; exit 1; }
 done
 # yt-dlp needs a JavaScript runtime to decode YouTube's audio links; without Deno, downloads fail.
 command -v deno >/dev/null || { echo "ERROR: deno is not installed or not on PATH (needed for YouTube downloads). See https://deno.com/" >&2; exit 1; }

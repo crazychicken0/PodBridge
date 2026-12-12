@@ -18,8 +18,9 @@ import time
 from pathlib import Path
 
 from . import companion, config, fsx, metadata
-from .devices import NANO7, IPodInfo
+from .devices import CLASSIC_DB, NANO7, SHUFFLE, IPodInfo
 from .ipod import backup_device_db, open_backend
+from . import shuffle
 from .library import Library
 from .state import State
 
@@ -37,10 +38,14 @@ def _safe(s: str, fallback: str) -> str:
     return (s or fallback)[:80]
 
 
+SUPPORTED = (NANO7, CLASSIC_DB, SHUFFLE)      # what can be synced; other kinds are only recognised
+
+
 class SyncEngine:
-    def __init__(self, state: State, library: Library):
+    def __init__(self, state: State, library: Library, resolve=None):
         self.state = state
         self.library = library
+        self.resolve = resolve          # library id -> Library: each iPod syncs with its own library
         self.lock = threading.Lock()
         self._excl: set[str] = set()
         self.progress = {"running": False, "device": None, "phase": "", "done": 0, "total": 0,
@@ -173,11 +178,36 @@ class SyncEngine:
 
     # ------------------------------------------------------------------ run
     def sync(self, dev: IPodInfo) -> dict:
+        """Sync one iPod with the library it uses."""
+        if self.lock.locked():
+            return {"error": "a sync is already running"}
+        if dev.kind not in SUPPORTED:
+            return {"error": f"{dev.model} isn't supported yet", "device": dev.name, "errors": []}
+        lib_id = self.state.device_library(dev.serial) or 1
+        if self.resolve:
+            self.library = self.resolve(lib_id)
+        with config.use_library(lib_id):
+            return self._sync(dev)
+
+    def _sync(self, dev: IPodInfo) -> dict:
         if not self.lock.acquire(blocking=False):
             return {"error": "a sync is already running"}
         cfg = config.load()
         result = {"device": dev.name, "pushed": 0, "pulled": 0, "linked": 0, "errors": []}
         backend = None
+        if dev.kind == SHUFFLE:           # no database to merge: a one-way mirror (see shuffle.py)
+            try:
+                self._p(running=True, device=dev.name, phase="Starting", done=0, total=0, current="", error=None)
+                result = shuffle.sync(self, dev)
+                return result
+            except Exception as e:
+                log.exception("shuffle sync failed")
+                result["errors"].append(str(e))
+                self._p(error=str(e))
+                return result
+            finally:
+                self._p(running=False, phase="Done", current="", last_result=result)
+                self.lock.release()
         try:
             self._p(running=True, device=dev.name, phase="Scanning library", done=0, total=0, current="",
                     error=None)
@@ -543,6 +573,10 @@ class SyncEngine:
                 self.state.update_playlist(lp_id, name=ip["name"], items=items)
             self.library.version += 1
             stats["from_ipod"] += 1
+            if hasattr(backend, "_device_playlists") and int(ip["id"]) in backend._device_playlists():
+                touch()      # made on the iPod: write it into the database too, then the iPod's own copy goes
+                backend.set_playlist_items(ip["id"], ip["items"])
+                backend.rename_playlist(ip["id"], ip["name"])
             snap.append((lp_id, ip["id"]))
             log.info("playlist '%s' <- iPod (%d songs)", ip["name"], len(items))
 
