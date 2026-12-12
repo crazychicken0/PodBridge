@@ -197,6 +197,21 @@ class SyncEngine:
             if stale:
                 self.state.unlink_ipod_ids(dev.serial, stale)
 
+            # ---- songs that got another song's album art by mistake (older versions): take it off
+            if hasattr(backend, "inherited_art"):
+                try:
+                    wrong = backend.inherited_art({l["ipod_id"]: l["path"] for l in self.state.links(dev.serial)})
+                    if wrong:
+                        self._p(phase="Backing up iPod database")
+                        backup_device_db(dev)
+                        backend.drop_art(wrong)
+                        self._p(phase="Writing iPod database")
+                        backend.commit()
+                        log.info("%s: removed wrongly copied album art from %d song(s)", dev.name, len(wrong))
+                except Exception as e:
+                    log.exception("album art repair failed")
+                    result["errors"].append(f"album art repair: {e}")
+
             # ---- changes made on the iPod in the PodBridge Companion app (companion.py)
             comp = None
             if dev.kind == NANO7 and companion.enabled(dev):
