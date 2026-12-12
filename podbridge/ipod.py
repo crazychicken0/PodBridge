@@ -193,6 +193,9 @@ class Nano7Backend:
             had_artist = db.execute("SELECT 1 FROM artist WHERE name=?", (tm.artist,)).fetchone() is not None
             had_album = db.execute("SELECT 1 FROM album WHERE name=?", (tm.album,)).fetchone() is not None
             pid = self.lib.add_track(tm, date=_mac_now())
+            # ipodsync builds the new row from a copy of the first song's row, artwork link included: a song
+            # without a cover of its own would show that song's album art. attach_cover_for_track sets the real one.
+            self._clear_art(pid, None if had_album else self.lib.album_pid_of(pid))
             self._fix_links(pid, info.get("albumartist") or tm.artist, tm.artist, had_artist, had_album)
         except Exception:
             target.unlink(missing_ok=True)
@@ -226,6 +229,41 @@ class Nano7Backend:
         except Exception as e:
             log.warning("artwork for %s failed: %s", tm.title, e)
         return str(pid)
+
+    def _clear_art(self, item_pid: int, album_pid: int | None = None) -> None:
+        db = self.lib.cx["Library.itdb"]
+        db.execute("UPDATE item SET artwork_status=0, artwork_cache_id=0 WHERE pid=?", (item_pid,))
+        if album_pid:
+            db.execute("UPDATE album SET artwork_status=0, artwork_item_pid=NULL WHERE pid=?", (album_pid,))
+        db.commit()
+
+    def inherited_art(self, linked: dict[str, str]) -> list[int]:
+        """Songs that show another song's album art because the cover was copied onto them by mistake
+        (older PodBridge versions): they share an artwork id with other songs, and their own file has no
+        cover. `linked` maps iPod song ids to their library files. Returns their pids."""
+        from . import metadata
+
+        db = self.lib.cx["Library.itdb"]
+        shared = [r[0] for r in db.execute(
+            "SELECT artwork_cache_id FROM item WHERE artwork_cache_id>0 GROUP BY artwork_cache_id HAVING COUNT(*)>1")]
+        bad = []
+        for art in shared:
+            for (pid,) in db.execute("SELECT pid FROM item WHERE artwork_cache_id=?", (art,)).fetchall():
+                path = linked.get(str(pid))
+                if path and Path(path).exists() and not metadata.get_cover(Path(path)):
+                    bad.append(pid)
+        return bad
+
+    def drop_art(self, pids: list[int]) -> None:
+        db = self.lib.cx["Library.itdb"]
+        for pid in pids:
+            row = db.execute("SELECT album_pid FROM item WHERE pid=?", (pid,)).fetchone()
+            self._clear_art(pid)
+            if row and row[0]:      # the album's cover must not point at a song that has none
+                db.execute("UPDATE album SET artwork_status=0, artwork_item_pid=NULL WHERE pid=? AND artwork_item_pid=?",
+                           (row[0], pid))
+        db.commit()
+        self.dirty = True
 
     def _fix_links(self, pid: int, album_artist: str, track_artist: str, had_artist: bool, had_album: bool) -> None:
         """Match iTunes' layout, which ipodsync gets wrong: the `artist` table holds ALBUM
