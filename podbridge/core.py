@@ -570,8 +570,24 @@ class App:
         gone = [p for p in paths if not Path(p).exists()]
         self.state.remove_tracks(gone)
         self.state.drop_from_playlists(gone)
+        dl_root = Path(config.downloads_dir())
+        forget = []
         for p in gone:
-            _prune_empty_dirs(Path(p).parent, self.library.root)
+            pp = Path(p)
+            try:
+                rel = pp.relative_to(dl_root).as_posix()
+            except ValueError:
+                rel = None
+            if rel:      # a Downtify download: its lyrics file goes too, and Downtify has to forget it
+                forget.append(rel)
+                pp.with_suffix(".lrc").unlink(missing_ok=True)
+                if not any(x.suffix.lower() not in (".jpg", ".jpeg", ".png") for x in pp.parent.iterdir()):
+                    for x in pp.parent.iterdir():      # only the cover is left
+                        x.unlink(missing_ok=True)
+            _prune_empty_dirs(pp.parent, self.library.root)
+        if forget:
+            threading.Thread(target=self.downtify.forget_deleted, args=(forget,), name="downtify-forget",
+                             daemon=True).start()
         self.library.version += 1
         self._wake.set()
         log.info("Deleted %d song(s) from the library%s", len(gone), f" ({len(failed)} failed)" if failed else "")
