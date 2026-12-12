@@ -756,7 +756,10 @@ async function refreshStatus() {
         <div class="row" style="margin-top:8px">
           <button class="primary" data-sync="${i.drive[0]}" ${s.sync.running ? "disabled" : ""}>Sync now</button>
           <button data-eject="${i.drive[0]}" ${s.sync.running ? "disabled" : ""}>Eject</button>
+          <button data-ejectafter="${i.drive[0]}" class="${s.eject_after[i.drive[0]] || s.eject_after[i.drive] ? "primary" : ""}"
+            title="Syncs, waits for any download to finish, then ejects the iPod">${s.eject_after[i.drive[0]] || s.eject_after[i.drive] ? "Eject after sync: on" : "Eject after sync finishes"}</button>
         </div>
+        ${s.eject_after[i.drive[0]] || s.eject_after[i.drive] ? `<div class="small muted" style="margin-top:4px">${esc(s.eject_after[i.drive[0]] || s.eject_after[i.drive])}</div>` : ""}
       </div>
     </div>`).join("");
   // Sync progress
@@ -1676,11 +1679,12 @@ async function openEdit(paths) {
 }
 
 document.addEventListener("click", async e => {
-  const b = e.target.closest("button[data-sync],button[data-eject]");
+  const b = e.target.closest("button[data-sync],button[data-eject],button[data-ejectafter]");
   if (b) {
     b.disabled = true;
     try {
-      if (b.dataset.sync) await api(`/api/sync/${b.dataset.sync}`, { method: "POST" });
+      if (b.dataset.ejectafter) await api(`/api/eject-after/${b.dataset.ejectafter}?on=${b.classList.contains("primary") ? "false" : "true"}`, { method: "POST" });
+      else if (b.dataset.sync) await api(`/api/sync/${b.dataset.sync}`, { method: "POST" });
       else await api(`/api/eject/${b.dataset.eject}`, { method: "POST" });
     } catch (err) { alert(err.message); }
     refreshStatus();

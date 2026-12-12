@@ -93,6 +93,7 @@ def create(app_core: App) -> FastAPI:
         return {
             "ipods": [i.as_dict() for i in core.ipods.values()],
             "sync": core.sync.progress,
+            "eject_after": {d: a["why"] for d, a in core.eject_armed.items()},
             "downtify": {"status": core.downtify.status, "error": core.downtify.error,
                          "url": core.downtify.base},
             "library": {"root": str(core.library.root), "count": len(core.library.tracks()),
@@ -957,6 +958,15 @@ def create(app_core: App) -> FastAPI:
             return {"ok": core.eject(_drive(drive))}
         except RuntimeError as e:
             raise HTTPException(409, str(e))
+
+    @api.post("/api/eject-after/{drive}")
+    def eject_after(drive: str, on: bool = True):
+        """Arm (or disarm) "Eject after sync finishes": it waits for downloads to end, syncs, then ejects."""
+        try:
+            core.set_eject_after(_drive(drive), on)
+        except KeyError:
+            raise HTTPException(404, "That iPod isn't connected")
+        return {"ok": True}
 
     @api.post("/api/rescan")
     def rescan():
