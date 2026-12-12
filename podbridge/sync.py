@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from . import companion, config, fsx, metadata
-from .devices import NANO7, IPodInfo
+from .devices import CLASSIC_DB, NANO7, IPodInfo
 from .ipod import backup_device_db, open_backend
 from .library import Library
 from .state import State
@@ -37,10 +37,14 @@ def _safe(s: str, fallback: str) -> str:
     return (s or fallback)[:80]
 
 
+SUPPORTED = (NANO7, CLASSIC_DB)      # what can be synced; other kinds are only recognised
+
+
 class SyncEngine:
-    def __init__(self, state: State, library: Library):
+    def __init__(self, state: State, library: Library, resolve=None):
         self.state = state
         self.library = library
+        self.resolve = resolve          # library id -> Library: each iPod syncs with its own library
         self.lock = threading.Lock()
         self._excl: set[str] = set()
         self.progress = {"running": False, "device": None, "phase": "", "done": 0, "total": 0,
@@ -173,6 +177,18 @@ class SyncEngine:
 
     # ------------------------------------------------------------------ run
     def sync(self, dev: IPodInfo) -> dict:
+        """Sync one iPod with the library it uses."""
+        if self.lock.locked():
+            return {"error": "a sync is already running"}
+        if dev.kind not in SUPPORTED:
+            return {"error": f"{dev.model} isn't supported yet", "device": dev.name, "errors": []}
+        lib_id = self.state.device_library(dev.serial) or 1
+        if self.resolve:
+            self.library = self.resolve(lib_id)
+        with config.use_library(lib_id):
+            return self._sync(dev)
+
+    def _sync(self, dev: IPodInfo) -> dict:
         if not self.lock.acquire(blocking=False):
             return {"error": "a sync is already running"}
         cfg = config.load()

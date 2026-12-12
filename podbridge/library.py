@@ -17,14 +17,17 @@ _SETTLE_SECONDS = 5
 
 
 class Library:
-    def __init__(self, state: State):
+    """One library: a folder of music, videos and audiobooks. Every iPod uses one (see state.libraries)."""
+
+    def __init__(self, state: State, lib_id: int = 1):
         self.state = state
+        self.lib_id = lib_id
         self._lock = threading.Lock()
         self.version = 0          # bumps whenever the set of tracks changes
 
     @property
     def root(self) -> Path:
-        return config.library_dir()
+        return config.library_dir_of(self.lib_id)
 
     def _iter_files(self):
         for dirpath, dirnames, filenames in os.walk(self.root):
@@ -41,6 +44,10 @@ class Library:
 
     def scan_videos(self) -> dict:
         """Index the converted videos in <library>/Videos (*.m4v)."""
+        with config.use_library(self.lib_id):
+            return self._scan_videos()
+
+    def _scan_videos(self) -> dict:
         from . import video
 
         root = config.videos_dir()
@@ -76,6 +83,10 @@ class Library:
 
     def scan(self, *, enrich: bool | None = None) -> dict:
         """Index new/changed files, drop removed ones. Returns counts."""
+        with config.use_library(self.lib_id):
+            return self._scan(enrich)
+
+    def _scan(self, enrich: bool | None) -> dict:
         if enrich is None:
             enrich = config.load()["fetch_missing_metadata"]
         with self._lock:
@@ -144,6 +155,10 @@ class Library:
                 "genre": i["genre"]}
 
     def scan_audiobooks(self) -> dict:
+        with config.use_library(self.lib_id):
+            return self._scan_audiobooks()
+
+    def _scan_audiobooks(self) -> dict:
         root = config.audiobooks_dir()
         known = {b["path"]: b for b in self.state.all_audiobooks()}
         seen, added, now = set(), 0, time.time()
@@ -172,11 +187,16 @@ class Library:
         return {"added": added, "removed": len(gone)}
 
     def audiobooks(self) -> list[dict]:
-        return self.state.all_audiobooks()
+        with config.use_library(self.lib_id):
+            return self.state.all_audiobooks()
 
     def save_audiobook(self, tmp: Path, filename: str, title: str = "", author: str = "") -> Path:
         """Move an uploaded file into <library>/Audiobooks/<author>/<title>.<ext>, writing the
         title/author given in the upload form into its tags."""
+        with config.use_library(self.lib_id):
+            return self._save_audiobook(tmp, filename, title, author)
+
+    def _save_audiobook(self, tmp: Path, filename: str, title: str, author: str) -> Path:
         from .video import safe_name, unique_path
 
         ext = Path(filename).suffix.lower()
@@ -212,7 +232,9 @@ class Library:
         return dest
 
     def tracks(self) -> list[dict]:
-        return self.state.all_tracks()
+        with config.use_library(self.lib_id):
+            return self.state.all_tracks()
 
     def videos(self) -> list[dict]:
-        return self.state.all_videos()
+        with config.use_library(self.lib_id):
+            return self.state.all_videos()

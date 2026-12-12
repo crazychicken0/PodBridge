@@ -14,9 +14,15 @@ from pydantic import BaseModel
 from . import config, metadata
 from .core import App
 from .downtify import COOKIE_BROWSERS
+from .sync import SUPPORTED
 
 log = logging.getLogger("podbridge.server")
 UI_DIR = Path(__file__).parent / "ui"
+
+
+class LibraryIn(BaseModel):
+    name: str = ""
+    id: int | None = None
 
 
 class UrlIn(BaseModel):
@@ -88,10 +94,20 @@ def create(app_core: App) -> FastAPI:
     def icon_png():
         return FileResponse(UI_DIR / "icon-512.png", headers={"Cache-Control": "max-age=3600"})
 
+    def _ipod_dict(i):
+        d = i.as_dict()
+        lib_id = core.state.device_library(i.serial)
+        names = {l["id"]: l["name"] for l in core.state.libraries()}
+        d.update(library_id=lib_id, library_name=names.get(lib_id, ""), needs_library=lib_id is None,
+                 supported=i.kind in SUPPORTED)
+        return d
+
     @api.get("/api/status")
     def status():
         return {
-            "ipods": [i.as_dict() for i in core.ipods.values()],
+            "ipods": [_ipod_dict(i) for i in list(core.ipods.values())],
+            "libraries": core.state.libraries(),
+            "active_library": config.current_library_id(),
             "sync": core.sync.progress,
             "eject_after": {d: a["why"] for d, a in core.eject_armed.items()},
             "downtify": {"status": core.downtify.status, "error": core.downtify.error,
@@ -967,6 +983,34 @@ def create(app_core: App) -> FastAPI:
         except KeyError:
             raise HTTPException(404, "That iPod isn't connected")
         return {"ok": True}
+
+    # ------------------------------------------------------------------ libraries
+    @api.get("/api/libraries")
+    def libraries():
+        return {"libraries": core.state.libraries(), "active": config.current_library_id()}
+
+    @api.post("/api/libraries")
+    def library_create(body: LibraryIn):
+        try:
+            return {"id": core.create_library(body.name)}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @api.post("/api/libraries/active")
+    def library_activate(body: LibraryIn):
+        try:
+            core.set_active_library(int(body.id or 0))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @api.post("/api/ipod-library/{drive}")
+    def ipod_library(drive: str, body: LibraryIn):
+        """Choose the library an iPod uses: an existing one (id) or a new one (name)."""
+        try:
+            return {"id": core.assign_library(_drive(drive), body.id, body.name)}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     @api.post("/api/rescan")
     def rescan():

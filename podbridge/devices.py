@@ -17,6 +17,7 @@ log = logging.getLogger("podbridge.devices")
 
 NANO7 = "nano7"        # SQLite (iTunes Library.itlp) + hashAB  — also covers nano 6G
 CLASSIC_DB = "itunesdb"  # classic iTunesDB (nano 2G and other older iPods)
+SHUFFLE = "shuffle"      # iPod shuffle (iTunesSD): recognised and given a library, but not synced yet
 
 _HEX16 = re.compile(r"(?<![0-9A-Fa-f])([0-9A-Fa-f]{16})(?![0-9A-Fa-f])")
 _NO_WINDOW = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
@@ -26,7 +27,7 @@ _NO_WINDOW = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
 class IPodInfo:
     drive: str                 # "E:\\"
     name: str                  # volume label / iPod name
-    kind: str                  # NANO7 or CLASSIC_DB
+    kind: str                  # NANO7, CLASSIC_DB or SHUFFLE
     model: str                 # human readable
     serial: str                # FireWire GUID hex (stable device id) or volume serial fallback
     guid: bytes | None = None  # FireWire GUID bytes (needed for nano 6G/7G hashAB)
@@ -53,7 +54,11 @@ def _drives() -> list[str]:
     out = []
     for i, letter in enumerate(string.ascii_uppercase):
         if mask & (1 << i) and letter not in "AB":
-            out.append(f"{letter}:\\")
+            drive = f"{letter}:\\"
+            # An iPod is a removable or fixed disk. Looking inside a network drive (a NAS that's off, full
+            # or asleep) can block for minutes, which would stall the whole device loop, so skip those.
+            if ctypes.windll.kernel32.GetDriveTypeW(drive) in (2, 3):
+                out.append(drive)
     return out
 
 
@@ -111,13 +116,15 @@ def detect(drive: str) -> IPodInfo | None:
     sysinfo = _read_text(control / "Device" / "SysInfo")
     sysinfo_ext = _read_text(control / "Device" / "SysInfoExtended")
 
-    kind = NANO7 if itlp.is_dir() else CLASSIC_DB
+    kind = NANO7 if itlp.is_dir() else SHUFFLE if (control / "iTunes" / "iTunesSD").is_file() else CLASSIC_DB
     family = re.search(r"<key>FamilyID</key>\s*<integer>(\d+)</integer>", sysinfo_ext)
     model_num = _model_from_sysinfo(sysinfo)
     if kind == NANO7:
         model = "iPod nano (7th gen)"
         if family and family.group(1) == "16":   # nano 6G family id
             model = "iPod nano (6th gen)"
+    elif kind == SHUFFLE:
+        model = "iPod shuffle"
     else:
         model = "iPod nano (2nd gen)" if model_num[-4:] in ("A477", "A426", "A428", "A487", "A489",
                                                             "A497", "A725", "A726", "A899") else "iPod"

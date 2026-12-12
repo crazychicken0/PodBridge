@@ -6,6 +6,8 @@ import sqlite3
 import threading
 import time
 
+import os
+from . import config
 from .config import STATE_DB
 
 _SCHEMA = """
@@ -98,6 +100,12 @@ CREATE TABLE IF NOT EXISTS app_installs (
 CREATE TABLE IF NOT EXISTS devices (
     device TEXT PRIMARY KEY, name TEXT, model TEXT, last_seen REAL, last_sync REAL
 );
+
+-- Libraries: each iPod uses one. Library 1 is the original (its folder is the library_dir setting,
+-- dir stays NULL); others have a folder of their own.
+CREATE TABLE IF NOT EXISTS libraries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, dir TEXT
+);
 """
 
 
@@ -111,7 +119,18 @@ class State:
             self.db.execute("ALTER TABLE links ADD COLUMN sig TEXT")
         except sqlite3.OperationalError:
             pass
+        for stmt in ("ALTER TABLE devices ADD COLUMN library_id INTEGER",
+                     "ALTER TABLE playlists ADD COLUMN library_id INTEGER"):
+            try:
+                self.db.execute(stmt)
+            except sqlite3.OperationalError:
+                pass
+        if not self.db.execute("SELECT 1 FROM libraries").fetchone():
+            self.db.execute("INSERT INTO libraries (id, name, dir) VALUES (1, ?, NULL)", ("My library",))
+        # iPods that were synced before there were several libraries belong to the original one
+        self.db.execute("UPDATE devices SET library_id=1 WHERE library_id IS NULL AND device IN (SELECT device FROM links)")
         self.db.commit()
+        config._lookup = self._library_folder
 
     # -------- generic
     def q(self, sql, args=()):
@@ -122,6 +141,40 @@ class State:
         with self._lock:
             self.db.execute(sql, args)
             self.db.commit()
+
+    # -------- libraries
+    def _library_folder(self, lib_id: int):
+        """Folder of a library; None for the original one (it lives in the library_dir setting)."""
+        r = self.db.execute("SELECT dir FROM libraries WHERE id=?", (lib_id,)).fetchone()
+        return r["dir"] if r and r["dir"] else None
+
+    def _scoped(self, rows: list[dict]) -> list[dict]:
+        """Only the rows inside the current library's folder (see config.use_library)."""
+        root = str(config.library_dir()).rstrip("\\/").lower() + os.sep
+        return [r for r in rows if r["path"].lower().startswith(root)]
+
+    def libraries(self) -> list[dict]:
+        rows = self.q("SELECT id, name, dir FROM libraries ORDER BY id")
+        for r in rows:
+            r["dir"] = str(config.library_dir_of(r["id"]))
+        return rows
+
+    def add_library(self, name: str, folder: str) -> int:
+        with self._lock:
+            cur = self.db.execute("INSERT INTO libraries (name, dir) VALUES (?,?)", (name, folder))
+            self.db.commit()
+            return cur.lastrowid
+
+    def rename_library(self, lib_id: int, name: str):
+        self.x("UPDATE libraries SET name=? WHERE id=?", (name, lib_id))
+
+    def device_library(self, device: str) -> int | None:
+        """The library an iPod uses; None until the user has chosen one."""
+        r = self.q("SELECT library_id FROM devices WHERE device=?", (device,))
+        return r[0]["library_id"] if r else None
+
+    def set_device_library(self, device: str, lib_id: int):
+        self.x("UPDATE devices SET library_id=? WHERE device=?", (lib_id, device))
 
     # -------- library index
     def upsert_track(self, path: str, mtime: float, size: int, info: dict, key: str, enriched: bool):
@@ -142,7 +195,7 @@ class State:
             self.db.commit()
 
     def all_tracks(self) -> list[dict]:
-        return self.q("SELECT * FROM tracks ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, disc, track")
+        return self._scoped(self.q("SELECT * FROM tracks ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, disc, track"))
 
     def remove_tracks(self, paths):
         with self._lock:
@@ -162,7 +215,7 @@ class State:
             self.db.commit()
 
     def all_videos(self) -> list[dict]:
-        return self.q("SELECT * FROM videos ORDER BY kind, show COLLATE NOCASE, season, episode, title COLLATE NOCASE")
+        return self._scoped(self.q("SELECT * FROM videos ORDER BY kind, show COLLATE NOCASE, season, episode, title COLLATE NOCASE"))
 
     def remove_videos(self, paths):
         with self._lock:
@@ -182,7 +235,7 @@ class State:
             self.db.commit()
 
     def all_audiobooks(self) -> list[dict]:
-        return self.q("SELECT * FROM audiobooks ORDER BY author COLLATE NOCASE, title COLLATE NOCASE")
+        return self._scoped(self.q("SELECT * FROM audiobooks ORDER BY author COLLATE NOCASE, title COLLATE NOCASE"))
 
     def remove_audiobooks(self, paths):
         with self._lock:
@@ -279,7 +332,8 @@ class State:
 
     # -------- playlists
     def playlists(self) -> list[dict]:
-        pls = self.q("SELECT * FROM playlists ORDER BY name COLLATE NOCASE")
+        pls = self.q("SELECT * FROM playlists WHERE COALESCE(library_id,1)=? ORDER BY name COLLATE NOCASE",
+                     (config.current_library_id(),))
         items: dict[int, list[str]] = {}
         for r in self.q("SELECT playlist_id, path FROM playlist_items ORDER BY playlist_id, position"):
             items.setdefault(r["playlist_id"], []).append(r["path"])
@@ -298,8 +352,8 @@ class State:
     def create_playlist(self, name: str, items: list[str] = ()) -> int:
         now = time.time()
         with self._lock:
-            cur = self.db.execute("INSERT INTO playlists (name, created, modified) VALUES (?,?,?)",
-                                  (name, now, now))
+            cur = self.db.execute("INSERT INTO playlists (name, created, modified, library_id) VALUES (?,?,?,?)",
+                                  (name, now, now, config.current_library_id()))
             pid = cur.lastrowid
             self.db.executemany("INSERT INTO playlist_items VALUES (?,?,?)",
                                 [(pid, i, p) for i, p in enumerate(items)])
@@ -389,22 +443,23 @@ class State:
 
     def untitled_checked_tracks(self) -> list[dict]:
         """Library songs whose title hasn't been looked at, or that changed on disk since."""
-        return self.q("""SELECT t.* FROM tracks t LEFT JOIN title_reviews r ON r.path = t.path
+        return self._scoped(self.q("""SELECT t.* FROM tracks t LEFT JOIN title_reviews r ON r.path = t.path
                          WHERE r.path IS NULL OR ABS(r.mtime - t.mtime) > 0.001 OR r.size <> t.size
-                         ORDER BY t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.disc, t.track""")
+                         ORDER BY t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.disc, t.track"""))
 
     def unreviewed_tracks(self) -> list[dict]:
         """Library songs never checked, or changed on disk since they were."""
-        return self.q("""SELECT t.* FROM tracks t LEFT JOIN meta_reviews r ON r.path = t.path
+        return self._scoped(self.q("""SELECT t.* FROM tracks t LEFT JOIN meta_reviews r ON r.path = t.path
                          WHERE r.path IS NULL OR ABS(r.mtime - t.mtime) > 0.001 OR r.size <> t.size
-                         ORDER BY t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.disc, t.track""")
+                         ORDER BY t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.disc, t.track"""))
 
     # -------- devices
     def touch_device(self, device: str, name: str, model: str, synced: bool = False):
         now = time.time()
         with self._lock:
             self.db.execute(
-                """INSERT INTO devices VALUES (?,?,?,?,?) ON CONFLICT(device) DO UPDATE SET
+                """INSERT INTO devices (device, name, model, last_seen, last_sync) VALUES (?,?,?,?,?)
+                   ON CONFLICT(device) DO UPDATE SET
                    name=excluded.name, model=excluded.model, last_seen=excluded.last_seen,
                    last_sync=COALESCE(excluded.last_sync, devices.last_sync)""",
                 (device, name, model, now, now if synced else None))

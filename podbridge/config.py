@@ -21,6 +21,7 @@ DEFAULTS = {
     # Where the music library lives. Downtify downloads go to <library>/Downtify,
     # songs pulled off an iPod go to <library>/From iPod.
     "library_dir": str(Path.home() / "Music" / "PodBridge"),
+    "active_library": 1,          # the library the PodBridge window shows and downloads go into
     "downtify_dir": str(APP_DIR / "downtify"),
     "downtify_port": 8738,
     "ui_port": 8737,
@@ -78,10 +79,48 @@ def save(updates: dict) -> dict:
         return data
 
 
-def library_dir() -> Path:
-    p = Path(load()["library_dir"])
+# ---- several libraries -------------------------------------------------------------------------
+# Each iPod uses one library (a folder of its own). Library 1 is the original one, in `library_dir`.
+# Code that works for one iPod runs inside use_library(its id); everything else (the web UI,
+# downloads) works on the "active" library. library_dir() and the other folder helpers below follow
+# whichever applies, so most code doesn't need to know about libraries at all.
+_ctx = threading.local()
+_lookup = None      # set by State: library id -> its folder, or None for the main library
+
+
+def current_library_id() -> int:
+    lid = getattr(_ctx, "lib", None)
+    if lid is None:
+        try:
+            lid = int(load().get("active_library") or 1)
+        except (TypeError, ValueError):
+            lid = 1
+    return lid
+
+
+class use_library:
+    """with config.use_library(3): ...  runs this thread's code on library 3."""
+
+    def __init__(self, lib_id: int):
+        self.lib_id = lib_id
+
+    def __enter__(self):
+        self.prev = getattr(_ctx, "lib", None)
+        _ctx.lib = self.lib_id
+
+    def __exit__(self, *exc):
+        _ctx.lib = self.prev
+
+
+def library_dir_of(lib_id: int) -> Path:
+    p = _lookup(lib_id) if _lookup else None
+    p = Path(p) if p else Path(load()["library_dir"])
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def library_dir() -> Path:
+    return library_dir_of(current_library_id())
 
 
 def downloads_dir() -> Path:
