@@ -103,6 +103,19 @@ def nano_ready(path: str | Path) -> bool:
             and a.get("codec_name") == "aac" and int(a.get("channels") or 2) <= 2)
 
 
+# Audio for the iPod. Two things cause a short, sharp hiss in one ear on loud music:
+#  - peaks above full scale after AAC: a computer plays them as float, the iPod hard-clips them,
+#    so the limiter holds peaks at -6 dBFS (the encoder adds up to ~2 dB). Measured on a Bluetooth
+#    recording of an iPod: noise bursts appeared on every sudden loud hit whose peak in the file was
+#    above about -1.3 dBFS and on none below -2.4 dBFS, so file peaks must stay well under that;
+#  - the encoder's noise substitution (PNS), intensity stereo, M/S and TNS tools, which the iPod's
+#    decoder seems to mishandle on noisy passages (cymbals, distorted synths); they're switched
+#    off, which costs only a little efficiency.
+AUDIO_ARGS = ["-af", "aformat=channel_layouts=stereo,alimiter=limit=0.5:attack=3:release=40:level=disabled",
+              "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-aac_pns", "0", "-aac_is", "0", "-aac_tns", "0",
+              "-aac_ms", "0", "-ac", "2", "-ar", "48000"]
+
+
 def convert(src: str | Path, dst: str | Path, *, progress=None, cancel=None) -> Path:
     """Convert any video ffmpeg can read into a nano 7G compatible .m4v.
 
@@ -136,8 +149,7 @@ def convert(src: str | Path, dst: str | Path, *, progress=None, cancel=None) -> 
             # Loud music often decodes above full scale after AAC (+1..3 dB). A computer plays that as
             # float, but the iPod's decoder hard-clips it: a sharp hiss for a split second. Downmix to
             # stereo first, then hold peaks at -3 dBFS with a limiter before encoding (the AAC encoder adds up to ~2 dB).
-            "-af", "aformat=channel_layouts=stereo,alimiter=limit=0.7:attack=3:release=40:level=disabled",
-            "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ac", "2", "-ar", "48000",
+            *AUDIO_ARGS,
             "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
             "-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-nostats", str(tmp)]
     log.info("converting %s for the iPod", src.name)
@@ -194,14 +206,15 @@ def reconvert_in_place(path: str | Path, *, progress=None, cancel=None) -> Path:
 
 
 def remux(src: str | Path, dst: str | Path) -> Path:
-    """Already nano-compatible streams (e.g. a server-side transcode): just rewrite the
+    """Already nano-compatible video (e.g. a server-side transcode): keep the video stream as is,
+    re-encode only the audio (limiter + safe AAC settings, see AUDIO_ARGS) and rewrite the
     container the way the iPod wants it (audio track 1, video track 2, moov first)."""
     src, dst = Path(src), Path(dst)
     v, a = streams(probe(src))
     tmp = dst.with_name(dst.stem + ".part" + VIDEO_EXT)
     dst.parent.mkdir(parents=True, exist_ok=True)
     r = subprocess.run(["ffmpeg", "-y", "-hide_banner", "-nostdin", "-v", "error", "-i", str(src),
-                        "-map", f"0:{a['index']}", "-map", f"0:{v['index']}", "-c", "copy",
+                        "-map", f"0:{a['index']}", "-map", f"0:{v['index']}", "-c:v", "copy", *AUDIO_ARGS,
                         "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart",
                         "-f", "mp4", str(tmp)], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", creationflags=_NO_WINDOW)

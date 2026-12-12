@@ -543,6 +543,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
         <div id="songDlgMeta" class="small muted" style="margin-top:4px"></div>
       </div>
     </div>
+    <div id="songDlgPlayer" style="margin-bottom:12px" hidden></div>
     <div class="small muted" style="margin-bottom:14px">Downtify finds the audio on YouTube Music, so it can occasionally pick a different version. Check the song in the Songs tab after it downloads, and delete it if it's wrong.</div>
     <div class="row" style="justify-content:flex-end;gap:8px">
       <button id="songDlgNo">Cancel</button>
@@ -1953,11 +1954,18 @@ function confirmSong(s) {
   $("#songDlgTitle").textContent = s.title + (s.explicit ? " 🅴" : "");
   $("#songDlgArtist").textContent = s.artists;
   $("#songDlgMeta").textContent = [s.album, s.year, s.duration ? `${m}:${sec}` : ""].filter(Boolean).join(" · ");
+  // Let the user hear it: the exact video for a YouTube link, Spotify's own player for a Spotify link.
+  const player = $("#songDlgPlayer"), u = s.url || "";
+  const yt = u.match(/(?:[?&]v=|youtu\.be\/)([\w-]{11})/), sp = u.match(/open\.spotify\.com\/track\/(\w+)/);
+  const frame = (src, h) => `<iframe src="${esc(src)}" height="${h}" style="width:100%;border:0;border-radius:8px" allow="autoplay; encrypted-media" loading="lazy"></iframe>`;
+  player.innerHTML = yt ? frame(`https://www.youtube.com/embed/${yt[1]}`, 220)
+    : sp ? frame(`https://open.spotify.com/embed/track/${sp[1]}`, 80) : "";
+  player.hidden = !player.innerHTML;
   return new Promise(resolve => {
     let ok = false;
     $("#songDlgYes").onclick = () => { ok = true; dlg.close(); };
     $("#songDlgNo").onclick = () => dlg.close();
-    dlg.addEventListener("close", () => resolve(ok), { once: true });
+    dlg.addEventListener("close", () => { player.innerHTML = ""; resolve(ok); }, { once: true });   // stops the audio
     dlg.showModal();
   });
 }

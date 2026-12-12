@@ -244,6 +244,21 @@ class Downtify:
         return {"name": "", "kind": "search", "queued": res.get("count", 0),
                 "already": len(res.get("already_in_library") or [])}
 
+    def forget_deleted(self, files: list[str]) -> None:
+        """Tell Downtify that songs were deleted behind its back.
+
+        It remembers what it downloaded (and "skip if in library" trusts that), so a song deleted by
+        PodBridge would otherwise count as already downloaded and refuse to download again. Best
+        effort: Downtify may not be running, in which case it re-reads the folder when it starts.
+        """
+        if self.status != "running" or not files:
+            return
+        try:
+            httpx.request("DELETE", f"{self.base}/delete/batch", json={"files": files}, timeout=30)
+            httpx.post(f"{self.base}/api/library/reconcile", timeout=60)
+        except httpx.HTTPError as e:
+            log.warning("could not tell Downtify about deleted songs: %s", e)
+
     def queue(self) -> list[dict]:
         if self.status != "running":
             return []
