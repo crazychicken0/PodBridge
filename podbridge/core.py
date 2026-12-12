@@ -83,6 +83,7 @@ class App:
         self.videos = VideoJobs(known_sources=self.state.video_sources, on_done=_video_done)
         self.ipods: dict[str, devices.IPodInfo] = {}   # drive -> info
         self._synced_drives: set[str] = set()          # drives auto-synced since they were plugged in
+        self.eject_armed: dict[str, dict] = {}         # drive -> {"ran", "need_scan", "wait", "why"}: "Eject after sync"
         self._lib_version_at_sync: dict[str, int] = {}
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -143,10 +144,75 @@ class App:
                         except Exception:
                             pass
                         self.run_sync(d)
+                self._eject_tick(cfg, settled)
             except Exception:
                 log.exception("device loop error")
             self._wake.wait(2)
             self._wake.clear()
+
+    # ------------------------------------------------------------------ eject after sync
+    _DL_ACTIVE = ("queued", "downloading", "pending", "converting", "processing", "searching", "resolving")
+
+    def downloading(self) -> bool:
+        """Is anything still being downloaded or converted? (songs, videos, re-encodes)"""
+        if any(j.get("status") in self._DL_ACTIVE for j in self.downtify.queue()):
+            return True
+        if any(j.get("status") in ("queued", "downloading", "converting") for j in self.videos.list()):
+            return True
+        return bool(self.reconv.get("running"))
+
+    def set_eject_after(self, drive: str, on: bool) -> None:
+        if on:
+            if drive not in self.ipods:
+                raise KeyError(drive)
+            self.eject_armed[drive] = {"ran": False, "need_scan": False, "wait": 0.0, "why": "Waiting…"}
+            self._wake.set()
+        else:
+            self.eject_armed.pop(drive, None)
+
+    def _eject_tick(self, cfg: dict, settled: bool) -> None:
+        """Eject an armed iPod once its sync has finished, never while a download is going on: songs
+        that arrive meanwhile are synced first, then it ejects."""
+        for d in list(self.eject_armed):
+            a = self.eject_armed[d]
+            if d not in self.ipods:
+                self.eject_armed.pop(d, None)
+                continue
+            if self.sync.progress["running"]:
+                a["ran"], a["why"] = True, "Syncing…"
+                continue
+            if time.time() < a["wait"]:
+                continue
+            if a["ran"] and self.sync.progress.get("error"):
+                log.warning("Not ejecting %s: the sync failed", self.ipods[d].name)
+                self.eject_armed.pop(d, None)
+                continue
+            if self.downloading():
+                a["need_scan"], a["why"] = True, "Waiting for downloads to finish…"
+                continue
+            if a["need_scan"]:                       # downloads just ended: pick the new files up before deciding
+                a["need_scan"] = False
+                a["why"] = "Checking for new downloads…"
+                self.library.scan()
+                continue
+            changed = self._lib_version_at_sync.get(d, -1) != self.library.version
+            if not settled and changed:
+                a["why"] = "Waiting for the library to settle…"
+                continue
+            if changed or not a["ran"]:
+                if changed and cfg["auto_sync"] and a["ran"]:
+                    continue                          # the normal auto-sync starts it
+                self._synced_drives.add(d)
+                self._lib_version_at_sync[d] = self.library.version
+                a.update(ran=True, wait=time.time() + 3, why="Syncing…")
+                self.run_sync(d)
+                continue
+            self.eject_armed.pop(d, None)
+            try:
+                log.info("Sync finished: ejecting %s", self.ipods[d].name)
+                self.eject(d)
+            except Exception as e:
+                log.warning("Couldn't eject %s: %s", d, e)
 
     def _library_loop(self):
         """Rescan the library every 20 s, so new downloads get picked up (and pushed
@@ -601,6 +667,7 @@ class App:
     def eject(self, drive: str) -> bool:
         if self.sync.progress["running"]:
             raise RuntimeError("Wait for the sync to finish before ejecting.")
+        self.eject_armed.pop(drive, None)
         ok = devices.eject(drive)
         if ok:
             self.ipods.pop(drive, None)

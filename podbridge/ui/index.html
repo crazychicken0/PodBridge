@@ -742,7 +742,7 @@ async function refreshStatus() {
   pill.textContent = "Downtify " + dt.status;
   pill.title = dt.error || "";
   // iPods
-  const box = $("#ipods");
+  const box = $("#ipods"), ea = s.eject_after || {};   // (an older server has no eject_after)
   if (!s.ipods.length) box.innerHTML = `<div class="empty">Plug in your iPod. It syncs automatically.</div>`;
   else box.innerHTML = s.ipods.map(i => `
     <div class="ipod" style="margin-bottom:10px">
@@ -756,7 +756,10 @@ async function refreshStatus() {
         <div class="row" style="margin-top:8px">
           <button class="primary" data-sync="${i.drive[0]}" ${s.sync.running ? "disabled" : ""}>Sync now</button>
           <button data-eject="${i.drive[0]}" ${s.sync.running ? "disabled" : ""}>Eject</button>
+          <button data-ejectafter="${i.drive[0]}" class="${ea[i.drive[0]] || ea[i.drive] ? "primary" : ""}"
+            title="Syncs, waits for any download to finish, then ejects the iPod">${ea[i.drive[0]] || ea[i.drive] ? "Eject after sync: on" : "Eject after sync finishes"}</button>
         </div>
+        ${ea[i.drive[0]] || ea[i.drive] ? `<div class="small muted" style="margin-top:4px">${esc(ea[i.drive[0]] || ea[i.drive])}</div>` : ""}
       </div>
     </div>`).join("");
   // Sync progress
@@ -1676,11 +1679,12 @@ async function openEdit(paths) {
 }
 
 document.addEventListener("click", async e => {
-  const b = e.target.closest("button[data-sync],button[data-eject]");
+  const b = e.target.closest("button[data-sync],button[data-eject],button[data-ejectafter]");
   if (b) {
     b.disabled = true;
     try {
-      if (b.dataset.sync) await api(`/api/sync/${b.dataset.sync}`, { method: "POST" });
+      if (b.dataset.ejectafter) await api(`/api/eject-after/${b.dataset.ejectafter}?on=${b.classList.contains("primary") ? "false" : "true"}`, { method: "POST" });
+      else if (b.dataset.sync) await api(`/api/sync/${b.dataset.sync}`, { method: "POST" });
       else await api(`/api/eject/${b.dataset.eject}`, { method: "POST" });
     } catch (err) { alert(err.message); }
     refreshStatus();
