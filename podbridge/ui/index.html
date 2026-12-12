@@ -536,7 +536,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
 </dialog>
 <dialog id="libDlg">
   <div style="padding:18px;max-width:440px">
-    <h3 style="margin:0 0 6px">New iPod: <span id="libDlgName"></span></h3>
+    <h3 style="margin:0 0 6px">iPod: <span id="libDlgName"></span></h3>
     <div class="small muted" style="margin-bottom:12px">Which library should this iPod use? An iPod only gets the songs, videos and playlists of its own library.</div>
     <div id="libDlgOpts"></div>
     <div id="libDlgWarn" class="small err" style="margin-top:8px" hidden></div>
@@ -769,10 +769,10 @@ function syncLibraryPicker(s) {
 function askLibrary(ipod) {
   const dlg = $("#libDlg");
   $("#libDlgName").textContent = ipod.name;
-  const first = libraries.find(l => l.id === activeLib) || libraries[0];
+  const first = libraries.find(l => l.id === ipod.library_id) || libraries.find(l => l.id === activeLib) || libraries[0];
   $("#libDlgOpts").innerHTML = libraries.map(l => `
       <label class="row" style="gap:8px;margin:4px 0"><input type="radio" name="libPick" value="${l.id}" ${first && l.id === first.id ? "checked" : ""}>
-        <span>Same library: <b>${esc(l.name)}</b></span></label>`).join("") + `
+        <span>${ipod.library_id ? "Library" : "Same library"}: <b>${esc(l.name)}</b></span></label>`).join("") + `
       <label class="row" style="gap:8px;margin:4px 0"><input type="radio" name="libPick" value="new" ${first ? "" : "checked"}>
         <span>A new, empty library:</span>
         <input id="libDlgNewName" type="text" placeholder="Name, e.g. ${esc(ipod.name)}" value="${esc(ipod.name)}" style="flex:1"></label>`;
@@ -811,7 +811,7 @@ async function refreshStatus() {
       <div style="flex:1;min-width:0">
         <div class="name">${esc(i.name)}</div>
         <div class="small muted">${esc(i.model)} · ${esc(i.drive)}${i.library_name && libraries.length > 1 ? ` · library “${esc(i.library_name)}”` : ""}</div>
-        ${i.needs_library ? `<div class="small" style="margin:4px 0"><button data-chooselib="${esc(i.drive)}">Choose its library…</button></div>` : ""}
+        ${i.needs_library || libraries.length > 1 ? `<div class="small" style="margin:4px 0"><button data-chooselib="${esc(i.drive)}">${i.needs_library ? "Choose its library…" : "Change library…"}</button></div>` : ""}
         ${i.supported === false ? `<div class="small muted">This kind of iPod isn't supported yet: it keeps its own library but isn't synced.</div>` : ""}
         <div class="bar"><div style="width:${i.total_bytes ? (100 - i.free_bytes / i.total_bytes * 100).toFixed(1) : 0}%"></div></div>
         <div class="small muted">${gb(i.free_bytes)} free of ${gb(i.total_bytes)}</div>

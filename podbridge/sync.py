@@ -18,8 +18,9 @@ import time
 from pathlib import Path
 
 from . import companion, config, fsx, metadata
-from .devices import CLASSIC_DB, NANO7, IPodInfo
+from .devices import CLASSIC_DB, NANO7, SHUFFLE, IPodInfo
 from .ipod import backup_device_db, open_backend
+from . import shuffle
 from .library import Library
 from .state import State
 
@@ -37,7 +38,7 @@ def _safe(s: str, fallback: str) -> str:
     return (s or fallback)[:80]
 
 
-SUPPORTED = (NANO7, CLASSIC_DB)      # what can be synced; other kinds are only recognised
+SUPPORTED = (NANO7, CLASSIC_DB, SHUFFLE)      # what can be synced; other kinds are only recognised
 
 
 class SyncEngine:
@@ -194,6 +195,19 @@ class SyncEngine:
         cfg = config.load()
         result = {"device": dev.name, "pushed": 0, "pulled": 0, "linked": 0, "errors": []}
         backend = None
+        if dev.kind == SHUFFLE:           # no database to merge: a one-way mirror (see shuffle.py)
+            try:
+                self._p(running=True, device=dev.name, phase="Starting", done=0, total=0, current="", error=None)
+                result = shuffle.sync(self, dev)
+                return result
+            except Exception as e:
+                log.exception("shuffle sync failed")
+                result["errors"].append(str(e))
+                self._p(error=str(e))
+                return result
+            finally:
+                self._p(running=False, phase="Done", current="", last_result=result)
+                self.lock.release()
         try:
             self._p(running=True, device=dev.name, phase="Scanning library", done=0, total=0, current="",
                     error=None)
