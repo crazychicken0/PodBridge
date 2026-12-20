@@ -47,6 +47,29 @@ def _explain(e: Exception) -> str:
     return s.replace("ERROR: ", "")[-300:]
 
 
+def _gd_info(song_id: str) -> dict | None:
+    """The song as Geometry Dash's own server (boomlings.com) describes it, with a direct link to the file
+    on Newgrounds' audio CDN. This is the public endpoint the game uses, not the guarded website, so it
+    works without signing in. Only songs the game allows are found."""
+    import urllib.parse
+
+    import httpx
+    try:
+        r = httpx.post("https://www.boomlings.com/database/getGJSongInfo.php",
+                       data={"songID": song_id, "secret": "Wmfd2893gb7"}, headers={"User-Agent": ""}, timeout=30)
+    except httpx.HTTPError:
+        return None
+    if r.status_code != 200 or "~|~" not in r.text:
+        return None
+    parts = r.text.split("~|~")
+    d = dict(zip(parts[0::2], parts[1::2]))
+    link = urllib.parse.unquote(d.get("10", ""))
+    if not link.startswith("http"):
+        return None
+    return {"id": song_id, "title": d.get("2") or f"Newgrounds {song_id}", "uploader": d.get("4") or "",
+            "url": link, "size_mb": d.get("5") or ""}
+
+
 def info(url: str) -> dict:
     import yt_dlp
     with yt_dlp.YoutubeDL(_opts()) as ydl:
@@ -57,6 +80,11 @@ def info(url: str) -> dict:
 
 
 def preview(url: str) -> dict:
+    gd = _gd_info(URL_RE.match(url.strip()).group(1))
+    if gd:
+        return {"kind": "track", "name": gd["title"], "count": 1,
+                "song": {"title": gd["title"], "artists": gd["uploader"], "album": "Newgrounds", "cover": "",
+                         "year": "", "duration": 0, "explicit": False, "url": url.strip()}}
     i = info(url)
     return {"kind": "track", "name": i.get("title") or "", "count": 1,
             "song": {"title": i.get("title") or "", "artists": i.get("uploader") or i.get("artist") or "",
@@ -75,11 +103,19 @@ def download(url: str) -> dict:
 
     work = Path(tempfile.mkdtemp(prefix="pbng"))
     try:
-        with yt_dlp.YoutubeDL(_opts(format="bestaudio/best", outtmpl=str(work / "%(id)s.%(ext)s"))) as ydl:
-            try:
-                i = ydl.extract_info(url.strip(), download=True)
-            except yt_dlp.utils.DownloadError as e:
-                raise RuntimeError(_explain(e)) from e
+        gd = _gd_info(URL_RE.match(url.strip()).group(1))
+        if gd:
+            r = httpx.get(gd["url"], timeout=120, follow_redirects=True)
+            if r.status_code != 200 or not r.content:
+                raise RuntimeError(f"Newgrounds' file server answered {r.status_code}.")
+            (work / f"{gd['id']}.mp3").write_bytes(r.content)
+            i = {"id": gd["id"], "title": gd["title"], "uploader": gd["uploader"]}
+        else:
+            with yt_dlp.YoutubeDL(_opts(format="bestaudio/best", outtmpl=str(work / "%(id)s.%(ext)s"))) as ydl:
+                try:
+                    i = ydl.extract_info(url.strip(), download=True)
+                except yt_dlp.utils.DownloadError as e:
+                    raise RuntimeError(_explain(e)) from e
         src = next((p for p in work.iterdir() if p.stem == str(i["id"])), None)
         if src is None:
             raise RuntimeError("Newgrounds download finished but no audio file was found.")
