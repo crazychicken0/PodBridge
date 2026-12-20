@@ -391,8 +391,17 @@ class App:
                             self._wake.set()
                 cfg = config.load()
                 if cfg.get("jellyfin_mirror") and cfg.get("jellyfin_mirror_dir") \
-                        and self.library.version != self._jfm_version and not self.jfm["running"]:
-                    self.mirror_jellyfin()
+                        and self.library.version != self._jfm_version and not self.jfm["running"] \
+                        and time.time() >= getattr(self, "_jfm_retry", 0):
+                    try:
+                        self.mirror_jellyfin()
+                    except ValueError as e:      # e.g. the NAS is off: say so once, retry in 5 minutes
+                        self._jfm_retry = time.time() + 300
+                        if str(e) != getattr(self, "_jfm_last_err", ""):
+                            self._jfm_last_err = str(e)
+                            log.warning("Jellyfin mirror skipped: %s", e)
+                    else:
+                        self._jfm_last_err = ""
             except Exception:
                 log.exception("library scan error")
             self._stop.wait(20)
