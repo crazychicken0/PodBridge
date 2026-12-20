@@ -1795,9 +1795,9 @@ $("#libNew").addEventListener("click", async () => {
   libVersion = -1; refreshStatus();
 });
 
-// Geometry Dash's song picker: opened with the Konami code (up up down down left right B A Enter).
+// Geometry Dash's song picker: opened with the Konami code (up up down down left right left right B A Enter).
 (() => {
-  const seq = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "b", "a", "Enter"];
+  const seq = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a", "Enter"];
   let pos = 0, offset = 0, loaded = false, timer = null;
   const dlg = $("#gdDlg");
   document.addEventListener("keydown", e => {
