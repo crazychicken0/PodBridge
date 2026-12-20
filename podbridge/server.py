@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from . import config, metadata
+from . import config, gdmusic, metadata, newgrounds
 from .core import App
 from .downtify import COOKIE_BROWSERS
 from .sync import SUPPORTED
@@ -224,17 +224,43 @@ def create(app_core: App) -> FastAPI:
         """What a pasted link is (song / album / playlist) and how many songs it holds."""
         url = url.strip()
         if not url.startswith(("http://", "https://")):
-            raise HTTPException(400, "Paste a Spotify or YouTube link")
+            raise HTTPException(400, "Paste a Spotify, YouTube or Newgrounds link")
         try:
+            if newgrounds.is_newgrounds(url):
+                return newgrounds.preview(url)
             return core.downtify.preview(url)
         except RuntimeError as e:
             raise HTTPException(400, str(e))
+
+    # ------------------------------------------------------------------ Geometry Dash's music library
+    @api.get("/api/gd/songs")
+    def gd_songs(q: str = "", tag: str = "", offset: int = 0):
+        try:
+            return gdmusic.search(q, tag, max(0, offset))
+        except RuntimeError as e:
+            raise HTTPException(502, str(e))
+
+    @api.post("/api/gd/download/{song_id}")
+    def gd_download(song_id: int):
+        try:
+            got = gdmusic.download(song_id)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        core.library.scan()
+        return got
 
     @api.post("/api/download")
     def download(body: UrlIn):
         url = body.url.strip()
         if not url.startswith(("http://", "https://")):
-            raise HTTPException(400, "Paste a Spotify or YouTube link")
+            raise HTTPException(400, "Paste a Spotify, YouTube or Newgrounds link")
+        if newgrounds.is_newgrounds(url):
+            try:
+                got = newgrounds.download(url)
+            except RuntimeError as e:
+                raise HTTPException(400, str(e))
+            core.library.scan()
+            return {"name": got["title"], "kind": "track", "queued": 1, "already": 0}
         try:
             res = core.downtify.download(url)
         except RuntimeError as e:
