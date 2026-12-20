@@ -536,6 +536,21 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
     <div id="revBody"></div>
   </div>
 </dialog>
+<dialog id="gdDlg">
+  <div style="padding:18px;width:min(720px,92vw)">
+    <h3 style="margin:0 0 4px">Geometry Dash music library</h3>
+    <div class="small muted" style="margin-bottom:10px">The songs from the game's song picker. Download adds one to the active library as an MP3.</div>
+    <div class="row" style="gap:8px;margin-bottom:8px">
+      <input id="gdQ" type="search" placeholder="Search title or artist" autocomplete="off" style="flex:1">
+      <select id="gdTag"><option value="">All genres</option></select>
+      <button id="gdClose">Close</button>
+    </div>
+    <div id="gdInfo" class="small muted" style="margin-bottom:6px"></div>
+    <div id="gdList" style="max-height:50vh;overflow:auto"></div>
+    <div class="row" style="margin-top:8px;gap:8px"><button id="gdMore" hidden>Show more</button><audio id="gdAudio" controls style="flex:1;height:30px" hidden></audio></div>
+  </div>
+</dialog>
+
 <dialog id="copyDlg">
   <div style="padding:18px;max-width:420px">
     <h3 style="margin:0 0 8px">Copy to another library</h3>
@@ -1779,6 +1794,59 @@ $("#libNew").addEventListener("click", async () => {
   } catch (err) { alert(err.message); }
   libVersion = -1; refreshStatus();
 });
+
+// Geometry Dash's song picker: opened with the Konami code (up up down down left right B A Enter).
+(() => {
+  const seq = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "b", "a", "Enter"];
+  let pos = 0, offset = 0, loaded = false, timer = null;
+  const dlg = $("#gdDlg");
+  document.addEventListener("keydown", e => {
+    if (dlg.open || e.target.closest("input,textarea,select,[contenteditable]")) { pos = 0; return; }
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    pos = k === seq[pos] ? pos + 1 : (k === seq[0] ? 1 : 0);
+    if (pos === seq.length) { pos = 0; e.preventDefault(); openGd(); }
+  });
+  async function openGd() {
+    dlg.showModal();
+    if (!loaded) { loaded = true; await load(true); }
+    $("#gdQ").focus();
+  }
+  async function load(reset) {
+    if (reset) { offset = 0; $("#gdList").innerHTML = ""; }
+    $("#gdInfo").textContent = "Loading…";
+    try {
+      const r = await api(`/api/gd/songs?q=${encodeURIComponent($("#gdQ").value)}&tag=${encodeURIComponent($("#gdTag").value)}&offset=${offset}`);
+      const sel = $("#gdTag");
+      if (sel.options.length === 1) sel.insertAdjacentHTML("beforeend", r.tags.map(t => `<option>${esc(t)}</option>`).join(""));
+      $("#gdList").insertAdjacentHTML("beforeend", r.songs.map(s => `
+        <div class="row" style="gap:8px;padding:4px 0;border-bottom:1px solid var(--line,#333)">
+          <button data-gdplay="${s.id}" title="Preview">▶</button>
+          <div style="flex:1;min-width:0"><div>${esc(s.title)}</div><div class="small muted">${esc(s.artist)} · ${Math.floor(s.seconds / 60)}:${String(s.seconds % 60).padStart(2, "0")}${s.tags.length ? " · " + esc(s.tags.slice(0, 3).join(", ")) : ""}</div></div>
+          <button data-gddl="${s.id}" class="primary">Download</button>
+        </div>`).join(""));
+      offset += r.songs.length;
+      $("#gdMore").hidden = offset >= r.total;
+      $("#gdInfo").textContent = `${r.total} song${r.total === 1 ? "" : "s"}`;
+    } catch (err) { $("#gdInfo").innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  }
+  const again = () => { clearTimeout(timer); timer = setTimeout(() => load(true), 250); };
+  $("#gdQ").addEventListener("input", again);
+  $("#gdTag").addEventListener("change", () => load(true));
+  $("#gdMore").addEventListener("click", () => load(false));
+  $("#gdClose").addEventListener("click", () => { $("#gdAudio").pause(); dlg.close(); });
+  dlg.addEventListener("close", () => $("#gdAudio").pause());
+  dlg.addEventListener("click", async e => {
+    const p = e.target.closest("[data-gdplay]"), d = e.target.closest("[data-gddl]");
+    if (p) {
+      const a = $("#gdAudio"); a.hidden = false;
+      a.src = `https://geometrydashfiles.b-cdn.net/music/${p.dataset.gdplay}.ogg`; a.play().catch(() => {});
+    } else if (d) {
+      d.disabled = true; d.textContent = "Downloading…";
+      try { await api(`/api/gd/download/${d.dataset.gddl}`, { method: "POST" }); d.textContent = "Added ✓"; }
+      catch (err) { d.disabled = false; d.textContent = "Download"; alert(err.message); }
+    }
+  });
+})();
 
 // Copy songs, or a playlist with its songs, into another library.
 function copyToLibrary(what, body) {
