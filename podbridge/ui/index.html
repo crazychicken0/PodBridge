@@ -317,6 +317,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
 [data-theme$="-classic"] ::-webkit-scrollbar-thumb { border-radius: 99px; border: 2px solid transparent; background-clip: content-box;
   background: linear-gradient(to right, #9ab6dc, #5f86bd); }
 </style>
+<link rel="stylesheet" href="/player.css">
 </head>
 <body>
 <header>
@@ -399,6 +400,8 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
         <button data-ltab="playlists">Playlists</button>
       </div>
       <span class="muted small" id="libCount"></span>
+      <button id="songsPlay" class="primary" data-pbact="songs" title="Play these songs">▶ Play</button>
+      <button id="songsShuffle" data-pbact="songs-shuffle" title="Play these songs in a random order">Shuffle</button>
       <span style="flex:1"></span>
       <input type="search" id="search" placeholder="Search title, artist, album">
       <button id="fillBtn" title="Check songs for missing cover art, year or lyrics and wrong album or artist names">Check metadata</button>
@@ -414,6 +417,8 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
       <b id="selN"></b>
       <select id="selPl"></select>
       <button class="primary" id="selAdd">Add to playlist</button>
+      <button data-pbact="sel-next">Play next</button>
+      <button data-pbact="sel-queue">Add to queue</button>
       <button id="selFill">Check metadata</button>
       <button id="selClean">Clean up titles</button>
       <button id="selEdit">Edit metadata</button>
@@ -430,7 +435,7 @@ html[data-theme$="-classic"] * { scrollbar-width: auto; scrollbar-color: auto; }
           <th class="sel"><input type="checkbox" id="selAll" title="Select all shown"></th>
           <th></th><th data-k="title">Title</th><th data-k="artist">Artist</th>
           <th data-k="album" class="hide-sm">Album</th><th data-k="year" class="hide-sm">Year</th>
-          <th class="hide-sm">Has</th>
+          <th class="hide-sm">Has</th><th></th>
         </tr></thead>
         <tbody id="lib"></tbody>
       </table>
@@ -919,6 +924,7 @@ async function loadLibrary() {
   library.forEach((t, i) => t._i = i);
   videos.forEach((v, i) => v._i = i);
   renderLibrary();
+  window.Player?.refresh(library);
 }
 
 // ---------------------------------------------------------------- videos
@@ -964,6 +970,7 @@ async function deleteSongs(paths) {
   const n = paths.length;
   if (!n || !confirm(`Delete ${n === 1 ? "this song" : n + " songs"} from PodBridge and from the iPod?\n\n` +
       "The file goes to the Recycle Bin, it's taken out of your playlists, and it's deleted from the iPod at the next sync.")) return false;
+  window.Player?.drop(paths);       // stop streaming a file before it goes to the Recycle Bin
   try {
     const r = await api("/api/songs/delete", { method: "POST", body: JSON.stringify({ paths }) });
     if (r.failed) alert(`${r.failed} song${r.failed === 1 ? "" : "s"} couldn't be deleted (is it playing or open in another program?).`);
@@ -1312,6 +1319,7 @@ function renderLibrary() {
   $("#plPane").hidden = libTab !== "playlists";
   $("#search").hidden = libTab === "playlists" || libTab === "apps" || libTab === "ios";
   $("#fillBtn").hidden = libTab !== "songs";
+  $("#songsPlay").hidden = $("#songsShuffle").hidden = libTab !== "songs";
   renderSelBar();
   if (libTab === "videos") return renderVideos();
   if (libTab === "books") return renderBooks();
@@ -1330,11 +1338,13 @@ function renderLibrary() {
   $("#lib").innerHTML = shown.map(t => `
     <tr data-i="${t._i}" class="${selected.has(t.path) ? "picked" : ""}">
       <td class="sel"><input type="checkbox" data-pick="${t._i}" ${selected.has(t.path) ? "checked" : ""}></td>
-      <td class="art">${t.has_cover ? `<img loading="lazy" src="/api/cover?path=${encodeURIComponent(t.path)}&v=${coverBust}" alt="">` : `<span></span>`}</td>
-      <td>${esc(t.title)}</td><td>${esc(t.artist)}</td>
+      <td class="art"><div class="pb-cell">${t.has_cover ? `<img loading="lazy" src="/api/cover?path=${encodeURIComponent(t.path)}&v=${coverBust}" alt="">` : `<span></span>`}<button data-pbplay title="Play"></button></div></td>
+      <td class="pb-name">${esc(t.title)}</td><td>${esc(t.artist)}</td>
       <td class="hide-sm">${esc(t.album)}</td><td class="hide-sm">${t.year || ""}</td>
       <td class="tags hide-sm"><span class="${t.has_cover ? "on" : ""}" title="Cover art">art</span><span class="${t.has_lyrics ? "on" : ""}" title="Lyrics">lyrics</span>${ipodTag(t)}</td>
-    </tr>`).join("") || `<tr><td colspan="7" class="empty">No songs yet. Paste a link on the left, or plug in your iPod to copy its music here.</td></tr>`;
+      <td class="pb-more"><button data-pbmore title="More">⋯</button></td>
+    </tr>`).join("") || `<tr><td colspan="8" class="empty">No songs yet. Paste a link on the left, or plug in your iPod to copy its music here.</td></tr>`;
+  window.Player?.mark();
 }
 
 // ---------------------------------------------------------------- selection
@@ -1391,6 +1401,9 @@ async function renderPlaylists() {
     <div class="plhead">
       <h3 title="${esc(p.name)}">${esc(p.name)}</h3>
       <span class="small muted">${p.items.length} item${p.items.length === 1 ? "" : "s"} · ${dur(p.duration_ms)}</span>
+      <button class="primary" data-pbact="pl">▶ Play</button>
+      <button data-pbact="pl-shuffle">Shuffle</button>
+      <button data-pbact="pl-queue">Add to queue</button>
       <button id="plCopy" title="Copy this playlist and its songs into another library">Copy to library…</button>
       <button id="plRename">Rename</button>
       <button id="plDelete" class="danger">Delete</button>
@@ -1399,8 +1412,8 @@ async function renderPlaylists() {
       <table><tbody id="plItems">${p.items.map((t, i) => `
         <tr draggable="true" data-pli="${i}" class="${t.missing ? "missing" : ""}">
           <td class="grip" title="Drag to reorder">⠿</td>
-          <td class="art">${t.has_cover && !t.missing ? `<img ${t.video ? 'class="vposter" ' : ""}loading="lazy" src="${t.video ? "/api/video/cover" : "/api/cover"}?path=${encodeURIComponent(t.path)}" alt="">` : `<span></span>`}</td>
-          <td>${esc(t.title)}${t.missing ? ` <span class="small muted">(file missing)</span>` : ""}<div class="small muted">${esc(t.artist)}</div></td>
+          <td class="art"><div class="pb-cell">${t.has_cover && !t.missing ? `<img ${t.video ? 'class="vposter" ' : ""}loading="lazy" src="${t.video ? "/api/video/cover" : "/api/cover"}?path=${encodeURIComponent(t.path)}" alt="">` : `<span></span>`}${t.video || t.missing ? "" : `<button data-pbplay title="Play"></button>`}</div></td>
+          <td class="pb-name">${esc(t.title)}${t.missing ? ` <span class="small muted">(file missing)</span>` : ""}<div class="small muted">${esc(t.artist)}</div></td>
           <td class="alb muted" title="${esc(t.album)}">${esc(t.album)}</td>
           <td class="hide-sm muted">${t.duration_ms ? dur(t.duration_ms) : ""}</td>
           <td class="acts">
@@ -1411,6 +1424,7 @@ async function renderPlaylists() {
         </tr>`).join("") || `<tr><td class="empty">Empty. Tick songs in the Songs tab and choose “Add to playlist”.</td></tr>`}
       </tbody></table>
     </div>`;
+  window.Player?.mark();
 }
 
 async function savePlItems(items) {
@@ -1656,7 +1670,11 @@ async function showTrack(t) {
     <div class="dlg">
       <div>
         ${info.has_cover ? `<img src="/api/cover?path=${encodeURIComponent(t.path)}&v=${coverBust}" alt="">` : `<img alt="">`}
-        <audio controls preload="none" src="/api/audio?path=${encodeURIComponent(t.path)}" style="width:180px;margin-top:8px"></audio>
+        <div class="row" style="margin-top:8px;flex-wrap:wrap;width:180px">
+          <button class="primary" data-pbact="trk-play" data-path="${esc(t.path)}" style="width:100%">▶ Play</button>
+          <button data-pbact="trk-next" data-path="${esc(t.path)}" style="width:100%">Play next</button>
+          <button data-pbact="trk-queue" data-path="${esc(t.path)}" style="width:100%">Add to queue</button>
+        </div>
       </div>
       <div style="min-width:0">
         <h3>${esc(info.title)}</h3>
@@ -2467,5 +2485,6 @@ setInterval(refreshFill, 2000);
 setInterval(refreshQueue, 2500);
 setInterval(refreshVideoJobs, 2000);
 </script>
+<script src="/player.js"></script>
 </body>
 </html>

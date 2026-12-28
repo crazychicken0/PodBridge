@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from . import config, gdmusic, metadata, newgrounds
+from . import config, gdmusic, metadata, newgrounds, playable
 from .core import App
 from .downtify import COOKIE_BROWSERS
 from .sync import SUPPORTED
@@ -91,6 +91,14 @@ def create(app_core: App) -> FastAPI:
     @api.get("/")
     def index():
         return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-store"})
+
+    @api.get("/player.js")
+    def player_js():
+        return FileResponse(UI_DIR / "player.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+    @api.get("/player.css")
+    def player_css():
+        return FileResponse(UI_DIR / "player.css", media_type="text/css", headers={"Cache-Control": "no-store"})
 
     @api.get("/favicon.ico")
     def favicon():
@@ -172,7 +180,7 @@ def create(app_core: App) -> FastAPI:
     @api.get("/api/cover")
     def cover(path: str):
         p = Path(path)
-        if not _in_library(p):
+        if not _in_any_library(p):
             raise HTTPException(404)
         data = metadata.get_cover(p)
         if not data:
@@ -213,10 +221,16 @@ def create(app_core: App) -> FastAPI:
         return {"edited": len(infos), "tracks": infos}
 
     @api.get("/api/audio")
-    def audio(path: str):
+    def audio(path: str, transcode: bool = False):
+        """A song for the player. Any library's: the queue outlives switching libraries."""
         p = Path(path)
-        if not _in_library(p) or not p.exists():
+        if not _in_any_library(p) or not p.exists() or p.suffix.lower() not in metadata.AUDIO_EXTS:
             raise HTTPException(404)
+        if transcode:           # the browser couldn't decode it (ALAC, AIFF, ...)
+            try:
+                p = playable.as_mp3(p)
+            except RuntimeError as e:
+                raise HTTPException(415, str(e))
         return FileResponse(p)
 
     @api.get("/api/resolve")
@@ -1107,6 +1121,11 @@ def create(app_core: App) -> FastAPI:
             if drive_id(d).lower() == drive.lower() or d == drive:
                 return d
         raise HTTPException(404, "iPod not connected")
+
+    def _in_any_library(p: Path) -> bool:
+        real = p.resolve()
+        roots = [config.library_dir_of(lib["id"]) for lib in core.state.libraries()] or [core.library.root]
+        return any(real.is_relative_to(r.resolve()) for r in roots)
 
     def _in_library(p: Path) -> bool:
         try:
