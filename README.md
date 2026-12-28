@@ -33,6 +33,12 @@ songs go to the Trash. There is no tray icon outside Windows. The iPod features 
 
 ## What it does
 
+- **Music player**: listen to your library in PodBridge. Press **Play** or **Shuffle** above the song list or a
+  playlist, or the ▶ on a song's cover. The bar at the bottom has shuffle, repeat (off, all, this song), seek and
+  volume. Right-click a song (or **⋯**) for *Play next* and *Add to queue*; the queue button shows what's coming,
+  where you can jump to, remove or drag songs. Keys: Space plays / pauses, Ctrl+←/→ skip, Ctrl+↑/↓ volume, and the
+  keyboard's media keys work. The queue survives a reload. Closing the PodBridge tab stops the music. Formats the
+  browser can't play (ALAC, AIFF) are converted on the fly with ffmpeg.
 - **Search**: type a song, artist or album into the download box instead of a link. Results come from
   YouTube Music; songs already in your library are marked. Click **Download**, or tick several and choose
   **Download selected**.
